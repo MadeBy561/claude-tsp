@@ -75,7 +75,13 @@ newest Claude Code and opens an issue when it fails.
 - `src/model.ts` knows Claude Code's messages and nothing about Tern.
 - `src/view/*.ts` are pure: conversation plus UI state in, nodes out. They build
   with the Tern SDK's `node()`; the SDK owns ids, diffing, framing and flow control.
-- `src/app.ts` owns focus, keys, commands and the session.
+- `src/app.ts` owns the session, focus, keys and drawing, and lists the
+  commands. What a command does is in `src/features/`, a class for each kind
+  (`dials.ts` for the model, effort and mode, `sessions.ts`, `config.ts`, …).
+- A feature reaches the app only through `Host` (`src/features/host.ts`) and
+  names the members it needs in its first lines (`type Needs = Pick<Host, …>`).
+  Add to `Host` only what a feature cannot do without. A feature is tested
+  with a stand-in for the app (`test/fixtures/host.mjs`).
 - Node roles keep oh-my-pi's names (`omp.*`) so Tern styles this surface as it
   styles that one; roles of this surface's own start with `claude.`.
 - A change to what is drawn needs a test asserting the nodes, **and a look in

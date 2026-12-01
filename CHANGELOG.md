@@ -1,5 +1,63 @@
 # Changelog
 
+## [1.4.0] - 2026-12-01
+
+Nothing you see or do changes in this release: the source was reorganised.
+
+### Changed
+
+- **The controller is no longer one class of 6,316 lines.** `src/app.ts` held
+  every command next to the session, the keys and the drawing. What the
+  commands do now lives in `src/features/`, a class for each kind: the model,
+  effort and mode (`dials.ts`); resuming, forking and the tree (`sessions.ts`);
+  the rewind page; subagents and background work; Claude Code's own
+  configuration; plugins; the ways through a conversation; the sheets that
+  tell; remote control and subtasks; the GitHub and provider setups; updates
+  of claude-tsp; the settings screen. The choices you make for the surface are
+  a class of their own (`src/preferences.ts`). `app.ts` is 2,956 lines and
+  keeps the session, focus, keys, drawing and the list of commands.
+- **Each feature says what it uses of the app.** A feature reaches the
+  controller only through one interface (`Host`, in `src/features/host.ts`),
+  and its first lines name the members it needs, so what a piece of code can
+  touch is read off its head and can be stood in for in a test.
+
+### How it was checked
+
+- The code was moved by a script, not retyped. A second script, written
+  apart from the first, compared every one of the 327 members of the old
+  class with where it is now: 197 stayed, 130 moved, each the same character
+  for character once a `this.…` is read back to what it meant. Three comments
+  were corrected and seven declarations given a line of description; no
+  statement was changed.
+- All 178 end-to-end checks pass, line for line as they did on 1.3.1.
+- A stored conversation was reopened in 1.3.1 and in this version, 49 screens
+  were opened in each (the pickers, sheets and dialogs, the rewind page, the
+  settings pages, the agents pane), and after each the whole document was
+  compared element by element: tag, class, text and position. All 49 are
+  identical, 35,958 elements in all.
+- 55 unit tests were added for the features, each against a stand-in for the
+  app (`test/fixtures/host.mjs`): 145 in all.
+
+What that does not cover: paths that neither the end-to-end checks nor the
+49 screens walk, such as signing in and rare error branches. They were moved
+by the same script and passed the same comparison, but were not run.
+
+### Removed
+
+- Two declarations nothing used: a colour constant the stylesheet spells out
+  itself (`CLAY`), and a type (`ToolStatus`).
+
+### Fixed
+
+- The end-to-end check "a prompt suggestion is offered" failed outside the
+  surface: Claude Code withholds suggestions while the account's usage is not
+  in the clear, unless told otherwise. The check now tells it so; the surface
+  is unchanged.
+- The end-to-end run lost whole sections on Tern 0.9.40: started four at a
+  time, Tern opens its control socket later than the three seconds the
+  harness allowed, and the command that starts the program under test went
+  nowhere. `tools/serve.sh` waits for the socket.
+
 ## [1.3.1] - 2026-11-17
 
 ### Fixed

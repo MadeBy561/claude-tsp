@@ -46,12 +46,12 @@ function inTern(env: NodeJS.ProcessEnv = process.env): boolean {
 export async function main(args: string[]): Promise<number> {
   // Not a session: whether this Claude Code still answers what the surface asks of it.
   if (args.includes("--check-compat")) {
-    const [{ compatCli }, { VERSION }] = await Promise.all([import("./compat.js"), import("./app.js")]);
+    const [{ compatCli }, { VERSION }] = await Promise.all([import("./compat.js"), import("./version.js")]);
     return compatCli(args, stockPath(), VERSION);
   }
   const launch = parseArgs(args);
   if (!launch.native || !process.stdin.isTTY || !process.stdout.isTTY || process.env.CLAUDE_TSP_STOCK === "1") return runStock(args);
-  const { VERSION, App } = await import("./app.js");
+  const [{ VERSION }, { App }] = await Promise.all([import("./version.js"), import("./app.js")]);
   // Tern picks a pane's icon by the program's name: "claude" is the one it draws Claude's mark for (any other
   // name of ours gets the star of an agent it does not know).
   const options: ConnectOptions = { app: "claude", version: VERSION, features: ["edit", "undo", "send"], ...(process.env.CLAUDE_TSP_RECORD ? { record: process.env.CLAUDE_TSP_RECORD } : {}) };

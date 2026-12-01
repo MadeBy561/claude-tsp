@@ -155,10 +155,7 @@ Beyond `tools/verify.sh`, these were run once by hand with the account's owner (
 
 `tools/verify.sh` drives both commands in headless Tern and checks the live
 document: 178 checks in ten sections, each a PASS or FAIL line. The last full run is kept in
-`docs/VERIFY.txt` (2026-11-17, version 1.3.1, Tern 0.9.20): **177 passed, 1 failed**. The one failure
-is outside the surface: Claude Code offered no prompt suggestion in five turns, as it does not while
-the account it runs under carries a usage warning (driven directly, without the surface, it offers
-none either). The check last passed on 2026-11-16.
+`docs/VERIFY.txt` (2026-12-01, version 1.4.0, Tern 0.9.40): **178 passed, 0 failed**.
 `docs/OMP-ROWS.md` lists each of omp's 104 rows with the check or test that
 shows it.
 

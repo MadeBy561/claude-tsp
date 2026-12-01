@@ -100,7 +100,7 @@ PASS  plan mode ends in a plan approval
 PASS  the plan approval offers accept-edits
 PASS  approving the plan switches to Accept edits
 PASS  the planned edit was made
-FAIL  a prompt suggestion is offered   wanted 'Tab' in: …How can I help you today?  (shot verify-stock-fail-1)
+PASS  a prompt suggestion is offered
 PASS  Tab takes the suggestion into the draft
 PASS  an MCP server's form opens
 PASS  the form's answer reached the tool
@@ -187,4 +187,4 @@ PASS  an unfocused pane folds the composer and Claude's chips fade with it
 PASS  claude-tsp --check-compat passes from a shell
 PASS  no TSP errors (update)
 
-177 passed, 1 failed
+178 passed, 0 failed

@@ -11,6 +11,9 @@ case $cmd in
   start)
     pkill -f "tern serve --control $S" 2>/dev/null; sleep 0.5
     nohup tern serve --control $S --out $D/shots >/tmp/ctsp-$name.log 2>&1 &
+    # Tern opens its control socket when it is ready, later when several start at once: a command sent before
+    # that is lost, and the program under test never starts.
+    n=0; until [ -S $S ] || [ $n -ge 60 ]; do sleep 0.5; n=$((n+1)); done
     sleep 3
     timeout 10 tern ctl --control $S size ${SIZE:-1400 900} >/dev/null
     # An isolated state directory, so scripted runs leave no history or settings in the user's own,

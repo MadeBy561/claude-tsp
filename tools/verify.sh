@@ -267,7 +267,9 @@ echo "{\"mcpServers\":{\"asker\":{\"command\":\"node\",\"args\":[\"$W/mcp.mjs\"]
 cat > $W/settings.json <<'EOF'
 {"env":{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":""},"hooks":{"PreToolUse":[{"matcher":"Read","hooks":[{"type":"command","command":"echo style check failed >&2; exit 1"}]}]}}
 EOF
-start "CLAUDE_CONFIG_DIR=$HOME/.claude-pi claude-tsp --model haiku --permission-mode plan --mcp-config $W/mcp.json --settings $W/settings.json"
+# Claude Code offers no prompt suggestion while the account carries a usage warning, unless told to: the
+# suggestion checks below are about the surface, not about how much of the week is used.
+start "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=1 CLAUDE_CONFIG_DIR=$HOME/.claude-pi claude-tsp --model haiku --permission-mode plan --mcp-config $W/mcp.json --settings $W/settings.json"
 says "the stock profile is named Claude Code" '[data-role="omp.welcome"]' "Claude Code"
 says "a Claude model is named" '[data-role="omp.composer.model"]' "Haiku"
 say "/effort" 2
@@ -292,7 +294,9 @@ for q in "What does calc.py print when it is run? Answer in one line." "And what
   until_text '.sf-editor' "Tab" 60 && break
 done
 says "a prompt suggestion is offered" '.sf-editor' "Tab"
-key Tab; sleep 1; hasnt "Tab takes the suggestion into the draft" '.sf-editor.empty'
+sug=$(text '.sf-editor' | sed 's/[[:space:]]*Tab.*$//')
+key Tab; sleep 1
+[ -n "$sug" ] && says "Tab takes the suggestion into the draft" '.sf-editor' "$sug" || ok "Tab takes the suggestion into the draft" 0 "there was no suggestion to take"
 key ctrl+c; sleep 1
 say "Call the ask_name tool of the asker MCP server and tell me what it returned." 3; approve 1; until_ '[data-role="omp.overlay.hook-input"]' 30
 says "an MCP server's form opens" '[data-role="omp.overlay.hook-input"]' "Project name"

@@ -268,3 +268,11 @@ export function editKey(editor: TextEditor, key: Key): boolean {
   }
   return false;
 }
+
+/** The standard pair of actions of a picker that chooses one thing. */
+export function chooseActions(label: string): PickerOptions["actions"] {
+  return [
+    { id: "use", label, keys: ["enter"], primary: true },
+    { id: "close", label: "Close", keys: ["esc"], end: true },
+  ];
+}

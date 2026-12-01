@@ -265,7 +265,9 @@ bin/claude-tsp          entry point
 bin/claude-pi-tsp       the same surface in front of a claude-pi install
 src/launcher.ts         surface or stock Claude Code
 src/cc.ts               the claude child and its stream-json control protocol
-src/app.ts              focus, keys, commands, pickers, dialogs, the session
+src/app.ts              the controller: the session, focus, keys, drawing, the list of commands
+src/features/           what the commands do, a class for each kind; host.ts is what they may use of the app
+src/preferences.ts      the user's choices for the surface, kept between sessions
 src/model.ts            Claude Code messages and stored sessions -> items
 src/view/               items and state -> nodes (transcript, tools, dock, overlays)
 src/pluginui.ts         what Claude Code plugins draw, as Tern nodes

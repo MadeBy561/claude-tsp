@@ -6,9 +6,6 @@
  * user can switch on over any of them.
  */
 
-/** Claude's clay, a little deeper on light pages so text set in it stays readable. */
-export const CLAY = "#D97757";
-
 import { SPRITE, SPRITE_COLOURS, SPRITE_FRAMES } from "./sprites.js";
 
 /**

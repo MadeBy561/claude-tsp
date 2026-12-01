@@ -481,3 +481,7 @@ export function effortDialog(view: EffortView, on: { level(index: number): void;
       : h("switch", { key: "ultra", role: "claude.effort.ultracode", label: "Ultracode", hint: `Dynamic workflows on every task, for this session${view.keys ? ".  Tab to toggle" : ""}`, on: view.ultracode, onChange: (event: ChangeEvent) => on.ultracode(event.on ?? event.value === true) }),
   ]);
 }
+
+export function kv(k: string, v: string): { k: ReturnType<typeof s>[]; v: ReturnType<typeof s>[] } {
+  return { k: [s(k, "muted")], v: [s(v, "mono")] };
+}

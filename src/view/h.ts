@@ -139,3 +139,5 @@ export function head(text: string, lines = 2000, chars = 200_000): string {
   if (rows.length > lines) out = rows.slice(0, lines).join("\n");
   return out;
 }
+
+export const plainLabel = (text: string): string => text.replace(/^#{1,6}\s+/, "").replace(/[*_`]/g, "");

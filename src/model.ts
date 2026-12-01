@@ -5,7 +5,6 @@
  */
 import { randomUUID } from "node:crypto";
 
-export type ToolStatus = "pending" | "running" | "done" | "error" | "cancelled";
 export type AgentStatus = "pending" | "running" | "done" | "failed" | "aborted";
 
 export interface TodoItem {
