@@ -94,7 +94,8 @@ function diffStat(hunks: Hunk[]): string | undefined {
       else if (line.startsWith("-")) minus += 1;
     }
   }
-  return plus || minus ? `+${plus} −${minus}` : undefined;
+  // Only what changed: an edit that removes nothing has no `−0` to show.
+  return [plus ? `+${plus}` : "", minus ? `−${minus}` : ""].filter(Boolean).join(" ") || undefined;
 }
 
 type Status = "pending" | "running" | "done" | "error" | "cancelled";
@@ -147,7 +148,9 @@ function runFoot(item: Item, running: boolean): Node {
   const age = running ? Math.max(0, Date.now() - (item.startedAt || item.at)) : Math.round(item.durationMs ?? 0);
   return h("row", { key: "foot", role: "omp.run.foot", gap: "sm", align: "center" }, [
     h("text", { key: "state", role: "omp.run.state", tone, spans: [s(word)] }),
-    h("elapsed", { key: "time", role: "omp.run.time", age, format: "short", ...(running ? {} : { stopped: age }) }),
+    // A finished run's time reads as the pane's own does (`25ms`, not `0.0s`). A run read back from a saved
+    // session has no time on record: none is shown, rather than a zero.
+    running ? h("elapsed", { key: "time", role: "omp.run.time", age, format: "short" }) : age > 0 ? h("text", { key: "time", role: "omp.run.time", wrap: "none", text: duration(age) }) : null,
     item.truncated ? h("text", { key: "facts", role: "omp.run.facts", wrap: "word", spans: [s("output truncated", "warning")] }) : null,
   ]);
 }
@@ -562,12 +565,14 @@ function questionView(item: Item, ctx: ViewCtx): ToolView {
 function planView(item: Item, ctx: ViewCtx): ToolView {
   const plan = String(item.args?.plan ?? item.details?.plan ?? "").trim();
   const rejected = item.status === "error" || item.status === "cancelled";
+  // A session started without the tool (claude-pi's list has none) cannot hand a plan over: nobody refused it.
+  const missing = rejected && /No such tool available|is disabled for this session/.test(String(item.output ?? item.error ?? ""));
   return {
     props: {
       title: "Plan",
       target: firstLine(plan.replace(/^#+\s*/, ""), 80),
       targetKind: "text",
-      ...(item.status === "done" ? { meta: ["approved"] } : rejected ? { meta: ["not approved"] } : {}),
+      ...(item.status === "done" ? { meta: ["approved"] } : missing ? { meta: ["cannot be handed over in this session"] } : rejected ? { meta: ["not approved"] } : {}),
       frame: "card",
       collapsible: true,
       collapsed: collapsed(ctx, item.id, false),
@@ -832,6 +837,14 @@ export function readGroupNode(items: Item[], ctx: ViewCtx): Node {
   );
 }
 
+/** What a subagent is called: the name it was given, else its type; one with neither is an "Agent", not an "agent". */
+export function agentName(item: Item): string {
+  const given = String(item.args?.name ?? "").trim();
+  if (given) return given;
+  const type = String(item.agentType ?? "").trim();
+  return type && type !== "agent" && type !== "general-purpose" ? type : "Agent";
+}
+
 /** A subagent run as an `agent` node; a click opens its transcript. */
 export function agentNode(item: Item, ctx: ViewCtx): Node {
   const args = item.args || {};
@@ -852,12 +865,14 @@ export function agentNode(item: Item, ctx: ViewCtx): Node {
     {
       key: item.id,
       role: "omp.task.agent",
-      name: String(args.name ?? item.agentType ?? "agent"),
+      name: agentName(item),
       agent: item.agentType && args.name && item.agentType !== args.name ? item.agentType : undefined,
       task: summary || undefined,
       status,
-      model: item.model || undefined,
-      tool: activity ? { name: firstLine(activity, 60) } : null,
+      // On a phone the model's name would leave the task two letters: the task stays.
+      model: (!ctx.narrow && item.model) || undefined,
+      // The row already says it is at work: "Running" before what it runs says it twice.
+      tool: activity ? { name: firstLine(activity, 60).replace(/^Running\s+(?=\S)/, "") } : null,
       ...(Object.keys(stats).length ? { stats } : {}),
       ...(badges.length ? { badges } : {}),
       collapsible: true,

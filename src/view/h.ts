@@ -21,6 +21,8 @@ export interface Actions {
   rewind(item: Item): void;
   editTurn(item: Item): void;
   retry(): void;
+  /** Draws more of a long conversation that was opened on its end: the next stretch back, or all of it. */
+  showEarlier(all: boolean): void;
   pickModel(): void;
   /** Opens the sign-in dialog. */
   login(): void;
@@ -48,6 +50,8 @@ export interface ViewCtx {
   showUsage: boolean;
   /** How each command pane is shown, by item id; absent is the default. */
   shell: ReadonlyMap<string, ShellPrefs>;
+  /** A pane about a phone wide: a row keeps what it is about and drops the figures that crowd it out. */
+  narrow?: boolean;
   /** A subagent's conversation: its messages cannot be rewound to or edited. */
   sub?: boolean;
   /** Per-node fold state the user set, by item id. */
@@ -118,6 +122,19 @@ export function fileHref(path: string, cwd: string): string | undefined {
 export function firstLine(text: unknown, max = 120): string {
   const line = String(text ?? "").split("\n")[0]?.trim() ?? "";
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+
+/**
+ * Markdown as plain words, for a preview that is not rendered (a report's
+ * first line on a tile): the marks of headings, lists, quotes, bold, code and
+ * links go, the words stay.
+ */
+export function unmarked(text: string): string {
+  return text
+    .replace(/^\s{0,3}(#{1,6}|[-*+]|\d+\.|>)\s+/gm, "")
+    .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, "$1")
+    .replace(/`([^`\n]+)`/g, "$1")
+    .replace(/\[([^\]\n]+)\]\([^)\n]+\)/g, "$1");
 }
 
 export function plural(count: number, one: string, many = `${one}s`): string {

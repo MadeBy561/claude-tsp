@@ -11,14 +11,14 @@ PASS  the mode became Accept edits
 PASS  a Write card
 PASS  Shift+Tab steps the mode (Plan)
 PASS  Shift+Tab steps over auto, which this model lacks (Ask)
-PASS  Ctrl+B backgrounds it: the pill shows
+PASS  Ctrl+B backgrounds it: its card shows in the tray
 PASS  /tasks lists the background command
 PASS  Stop ends the background command
 PASS  a question panel
 PASS  the answer is recorded on the card
 PASS  a subagent card
 PASS  the task list above the composer
-PASS  the composer counts the session's subagents
+PASS  the tray keeps the subagent that finished
 PASS  Alt+A opens the agents pane
 PASS  one agent in the session opens on its conversation
 PASS  the pane names what the agent was asked
@@ -34,6 +34,7 @@ PASS  a !command is traced, so its run can be replayed
 PASS  /btw answers from the conversation
 PASS  Alt+T turns thinking off
 PASS  Alt+T turns it back on
+PASS  the command menu keeps each row's value inside it
 PASS  /effort opens the effort dialog
 PASS  a local model has its own three levels on the track
 PASS  and no Ultracode switch
@@ -75,6 +76,7 @@ PASS  a move in the tree can carry a summary of the branch left
 PASS  Settings: Enter during a turn can queue for after it
 PASS  the queued message is sent when the turn ends
 PASS  /resume redraws another session
+PASS  and the model chip names the model the session was on
 PASS  with /trace on, Claude's Bash call is traced too
 PASS  the traced call's output is untouched
 PASS  a command is running
@@ -168,6 +170,10 @@ PASS  a report saved locally is written by Claude Code and nothing is sent
 PASS  /remote-control turns it on and gives the session's link
 PASS  the sheet says remote control is on, with Disconnect
 PASS  /remote-control off disconnects
+PASS  a turn goes on while Tern is not reading the pane
+PASS  and the screen has caught up when Tern reads again
+PASS  Claude Code that crashes is started again in its session
+PASS  and the next message is answered
 PASS  no TSP errors (hosted)
 == plugins: plugins from a marketplace and the provider setups, in a scratch config
 PASS  Add marketplace adds one from the picker
@@ -187,4 +193,4 @@ PASS  an unfocused pane folds the composer and Claude's chips fade with it
 PASS  claude-tsp --check-compat passes from a shell
 PASS  no TSP errors (update)
 
-178 passed, 0 failed
+184 passed, 0 failed

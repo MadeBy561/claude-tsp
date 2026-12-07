@@ -82,3 +82,24 @@ test("no MCP server configured is a toast, and the servers Claude Code reports f
   assert.deepEqual(host.requests.slice(1), [["mcp_reconnect", { serverName: "fs" }], ["mcp_status", {}]]);
   assert.deepEqual(host.toasts.map(toast => [toast.text, toast.tone]), [["Reconnected fs", "info"]]);
 });
+
+test("a hook's row says what it runs and where it comes from, in either shape Claude Code has listed hooks in", async () => {
+  const host = fakeHost({
+    replies: {
+      get_hooks_listing: {
+        hooks: [
+          { event: "PostToolUse", matcher: "Bash", source: "pluginHook", sourceLabel: "Plugin hooks (~/.claude/plugins/*/hooks/hooks.json)", pluginName: "guard@official", type: "command", displayText: 'sh "hooks.sh" push', commandText: 'sh "hooks.sh" push', condition: "Bash(git push *)" },
+          { event: "Stop", sourceLabel: "User settings", displayText: "notify-send done" },
+          { hookEvent: "SessionStart", command: "echo hi", scope: "project" },
+        ],
+        eventCatalog: [{ name: "Stop", summary: "When a turn ends" }],
+      },
+    },
+  });
+  await new Config(host).hooks();
+  assert.deepEqual(host.picker.items.filter(item => item.group === "hooks").map(item => [item.label, item.detail]), [
+    ['sh "hooks.sh" push', "PostToolUse · matcher Bash · if Bash(git push *) · plugin guard"],
+    ["notify-send done", "Stop · User settings"],
+    ["echo hi", "SessionStart · project"],
+  ]);
+});

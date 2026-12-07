@@ -238,3 +238,24 @@ test("a subagent's hand-back is shown as its report, not as something the user t
   assert.equal(conv.items.filter(item => item.kind === "user").length, 0);
   assert.equal(conv.items.at(-1).customType, "subagent report");
 });
+
+test("the answer to a command sent for its effect is not drawn, once", () => {
+  const conv = new Conversation();
+  const output = text => conv.onMessage({ type: "system", subtype: "local_command_output", content: text });
+  const drawn = () => conv.items.filter(item => item.kind === "custom").map(item => item.text);
+  conv.silence("u1", /^pi-harness: deepseek effort: /);
+  output("pi-harness: deepseek effort: high");
+  assert.deepEqual(drawn(), []);
+  // The same words asked for by hand afterwards are an answer to show, and so is any other output meanwhile.
+  conv.silence("u2", /^pi-harness: deepseek effort: /);
+  output("something else");
+  output("pi-harness: deepseek effort: max");
+  output("pi-harness: deepseek effort: max");
+  assert.deepEqual(drawn(), ["something else", "pi-harness: deepseek effort: max"]);
+  // Live, a command answers in a reply of no model's.
+  conv.silence("u3", /^pi-harness: deepseek effort: /);
+  const synthetic = text => conv.onMessage({ type: "assistant", message: { id: `s-${text}`, model: "<synthetic>", content: [{ type: "text", text }] }, parent_tool_use_id: null, uuid: `a-${text}` });
+  synthetic("pi-harness: deepseek effort: low");
+  synthetic("pi-harness: deepseek effort: high");
+  assert.deepEqual(conv.items.filter(item => item.kind === "assistant").map(item => item.text), ["pi-harness: deepseek effort: high"]);
+});

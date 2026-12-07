@@ -22,7 +22,7 @@ each known name into it) has an entry here or is run by Claude Code itself.
 | WebSearch, WebFetch | ✅ | result links and summary; fetched page as Markdown |
 | TodoWrite, TaskCreate/Update/List/Get | ✅ | one task list above the composer; reminder when a turn leaves work open |
 | Agent / Task subagents | ✅ | card with model, tools, tokens, time, live activity; live nested transcript; Stop; nested subagents |
-| Background commands, monitors, subagents | ✅ | pill, `/tasks` picker with output and Stop, Ctrl+B |
+| Background commands, monitors, subagents | ✅ | cards in Tern's tray (a pill and a chip where there is none), `/tasks` picker with output and Stop, Ctrl+B |
 | AskUserQuestion | ✅ | question panel: single, multiple, free answer, several questions |
 | Plan mode and ExitPlanMode | ✅ | plan card, approval with the mode to continue in |
 | Tool permissions | ✅ | panel with native preview, "don't ask again" rules from Claude Code's own suggestions, deny with a note |
@@ -154,14 +154,14 @@ Beyond `tools/verify.sh`, these were run once by hand with the account's owner (
 ## Verification
 
 `tools/verify.sh` drives both commands in headless Tern and checks the live
-document: 178 checks in ten sections, each a PASS or FAIL line. The last full run is kept in
-`docs/VERIFY.txt` (2026-12-01, version 1.4.0, Tern 0.9.40): **178 passed, 0 failed**.
+document: 184 checks in ten sections, each a PASS or FAIL line. The last full run is kept in
+`docs/VERIFY.txt` (2026-12-07, version 1.4.3, Tern 0.9.41, Claude Code 2.1.337): **184 passed, 0 failed**.
 `docs/OMP-ROWS.md` lists each of omp's 104 rows with the check or test that
 shows it.
 
 On `claude-pi-tsp` with the local model: start-up and naming; a write approval
 with "accept all edits" and the mode change; Shift+Tab stepping modes and
-skipping one the model lacks; Ctrl+B backgrounding, the pill, `/tasks` and
+skipping one the model lacks; Ctrl+B backgrounding, the tray's card, `/tasks` and
 Stop; AskUserQuestion; a subagent whose own command asks for approval, and its
 transcript sheet; the task list; `!command` shared with the model, traced, and
 opened in the inspector; `/trace` tracing one of Claude's Bash calls with its
@@ -178,7 +178,7 @@ without an error card; the hand-off to Claude Code's own UI and back; the clay
 accent in the light and the dark theme, and `/theme` handing the accent back
 to Tern's; no TSP errors.
 
-On stock `claude-tsp` (Claude Code 2.1.322, default prompt and tools, Haiku
+On stock `claude-tsp` (Claude Code 2.1.337, default prompt and tools, Haiku
 5.5, signed in through claude-pi's config): naming; plan mode ending in a plan
 approval, the approved edit made; a prompt suggestion offered and taken with
 Tab; an MCP server's form filled and its answer reaching the tool; a failing
@@ -197,4 +197,4 @@ claude.ai), and so turns under `~/.claude`'s own sign-in, which is expired on
 this machine (`claude -p` fails the same way; `/login` in `claude-tsp` is the
 fix).
 
-`npm test`: 87 tests.
+`npm test`: 178 tests.

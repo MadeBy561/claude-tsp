@@ -66,7 +66,7 @@ ${at("flare")} ${ray} { animation: claude-breathe 0.85s ease-in-out infinite; }
 ${Object.entries(GAUGE_LIT).map(([level, lit]) => `${Array.from({ length: RAY_SHAPES.length - lit }, (_, index) => `[data-role="claude.gauge.${level}"] [data-role="claude.ray.${lit + index}"]`).join(", ") || `[data-role="claude.gauge.none"]`} { opacity: 0.22; }\n${lit ? `${Array.from({ length: lit }, (_, index) => `[data-role="claude.gauge.${level}"] [data-role="claude.ray.${index}"]`).join(", ")} { background: var(--claude); }` : ""}`).join("\n")}
 [data-role="claude.gauge.max"] { filter: drop-shadow(0 0 2.5px color-mix(in oklab, var(--claude) 80%, transparent)); }
 [data-role="claude.gauge.max"] ${ray} { animation: claude-breathe 1.2s ease-in-out infinite; }
-[data-role="omp.composer.model.effort"] { cursor: pointer; border-radius: 50%; }
+[data-role="omp.composer.model.effort"] { cursor: pointer; border-radius: 50%; flex: none !important; }
 [data-role="omp.composer.model.effort"]:hover [data-role^="claude.gauge."] { scale: 1.18; }
 @media (prefers-reduced-motion: reduce) {
   ${any}, ${ray} { animation: none !important; }
@@ -114,9 +114,20 @@ ${me}::after { box-shadow: ${eyes}; color: #141413; transform-origin: 50% calc(v
   mask-image: radial-gradient(closest-side, #000 12%, rgb(0 0 0 / 0.55) 42%, transparent 80%);
   animation: claude-sun 240s linear infinite; will-change: transform; }
 [data-role^="claude.hero.stage"]::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; animation: claude-dawn 1.2s ease-out backwards; }
+/* A fresh screen opens with Claude's spark going out from Clawd as light: twelve rays, once, on the start
+   screen and when a conversation is cleared. Tern plays omp's own intro there for any chat (its mark in glyphs,
+   crossing the whole pane); on this surface that one is put out. */
+@keyframes claude-burst { 0% { opacity: 0; scale: 0.16; } 16% { opacity: 1; } 100% { opacity: 0; scale: 1; } }
+[data-role="claude.hero"] [data-role^="claude.hero.stage"]::after { inset: auto; left: 50%; bottom: ${STAGE.floor + 30 - 560}px; width: 1120px; height: 1120px; margin: 0 0 0 -560px; border-radius: 50%;
+  background: repeating-conic-gradient(from 0deg, color-mix(in oklab, var(--sun) 46%, transparent) 0deg 2.4deg, transparent 2.4deg 30deg);
+  mask-image: radial-gradient(closest-side, transparent 50%, #000 68%, transparent 97%);
+  animation: claude-burst 1.15s cubic-bezier(0.16, 0.7, 0.24, 1) 0.12s both; }
+/* On a narrow pane the rays would be cut off square at the card's sides: there they stay inside it. */
+@media (max-width: 700px) { [data-role="claude.hero"] [data-role^="claude.hero.stage"]::after { bottom: ${STAGE.floor + 30 - 215}px; width: 430px; height: 430px; margin: 0 0 0 -215px; } }
+[data-role="omp.welcome"] > :empty::after { background-image: none !important; animation: none !important; }
 /* What Tern draws behind a fresh composer (a dot grid under a violet glow) gives way to a low glow in the theme's colour. */
 [data-role="omp.welcome"] > :empty::before { background-image: radial-gradient(560px 110px at 50% 100%, color-mix(in oklab, var(--claude) 11%, transparent), transparent) !important; background-size: 100% 100% !important; background-repeat: no-repeat !important; }
-@media (prefers-reduced-motion: reduce) { [data-role^="claude.hero.stage"]::before { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { [data-role^="claude.hero.stage"]::before, [data-role^="claude.hero.stage"]::after { animation: none !important; } [data-role="claude.hero"] [data-role^="claude.hero.stage"]::after { display: none; } }
 /* The start screen: Clawd, a greeting in Claude's serif, and one quiet line of facts. */
 [data-role="claude.hero"], [data-role="claude.hero.past"] { align-items: center !important; gap: 14px !important; padding: 6px 0 2px; }
 /* Above a conversation the start screen is only its head: the sun sets and nothing there keeps moving while it is scrolled away. */
@@ -191,10 +202,18 @@ ${clawdCss()}
 [data-role="claude.composer.mode"] { border-radius: 999px; padding: 0 0.6em; cursor: pointer; background: var(--l1); }
 [data-role="claude.composer.mode"][data-tone="accent"] { background: var(--claude-wash); }
 [data-role="claude.composer.agents"] { border-radius: 999px; padding: 0 0.6em; cursor: pointer; background: var(--l1); }
-[data-role="claude.agents.tile"] { border-radius: 14px; padding: 0.6em 0.7em; cursor: pointer; background: var(--l1); }
+[data-role="claude.agents.tile"] { border-radius: 14px; padding: 0.6em 0.7em; cursor: pointer; background: var(--l1); min-width: 0; max-width: 100%; align-self: stretch; overflow: hidden; }
 [data-role="claude.agents.tile"][data-tone="info"] { background: color-mix(in oklab, var(--live, var(--accent)) 7%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--live, var(--accent)) 22%, transparent); }
 [data-role="claude.agents.tile"][data-tone="error"] { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--err, #d33) 30%, transparent); }
 [data-role="claude.agents.nav"] { position: sticky; top: 0; z-index: 2; }
+/* The answers of an approval or a question run the panel's width, each with its note beside it. (Tern 0.9.40 lays
+   such a list out at the width of its labels, which cut every note to an ellipsis.) */
+[data-role="omp.approval.choices"], [data-role="omp.ask.options"] { align-self: stretch !important; }
+/* The same in the command menu at the caret: its list was as wide as its longest description (a skill's can run to
+   1,800px), so the selected row ran out of the menu and the values on the right were out of sight. */
+[data-role="omp.select"] > * { align-self: stretch !important; }
+/* The head of a long conversation opened on its end: quiet, a line of its own. */
+[data-role="claude.earlier"] { border-radius: 12px; padding: 0.35em 0.5em 0.35em 0.8em; background: var(--l1); font-size: 0.92em; }
 /* The effort track names its stops under it: the number beside it says nothing. */
 [data-role="claude.effort.slider"] > span { display: none; }
 [data-role="claude.effort.label"] { cursor: pointer; }
@@ -256,6 +275,15 @@ function sprite(name: string, cell: number): string {
  * opacity, scale and translate move. The sheet is installed while Ultracode is
  * on and removed after, so nobody else carries the art.
  */
+/**
+ * While a dialog lies over the conversation. Tern's dialogs are frosted glass:
+ * Clawd, the sun and the composer's glow showed through them as orange blurs.
+ * Under a dialog they are put out, and come back as they were when it closes.
+ */
+export function coverCss(): string {
+  return [`[data-role^="claude.hero.stage"] { opacity: 0 !important; }`, `[data-role="omp.welcome"] > :empty::before { opacity: 0 !important; }`, `[data-role="claude.composer.glow"], [data-role="claude.composer.beam"] { opacity: 0 !important; animation: none !important; }`].join("\n");
+}
+
 export function flareCss(): string {
   const stage = `[data-role="claude.hero.stage.flare"]`;
   const cool = `[data-role="claude.hero.stage.cool"]`;
@@ -317,7 +345,7 @@ export function paneCss(layout: { beside: number; measure: number; touch: boolea
   if (layout.beside) {
     const top = `:not([data-role] [data-role])`;
     // What Tern centres with automatic margins (the composer and the rows above it) would slide to the pane's edge.
-    const docked = [`[data-role^="omp.editor"]`, `[data-role^="omp.hud"]`, `[data-role="omp.queue"]`, `[data-role="omp.track"]`].map(role => `${role}${top}`).join(", ");
+    const docked = [`[data-role^="omp.editor"]`, `[data-role^="omp.hud"]`, `[data-role="omp.queue"]`, `[data-role="omp.track"]`, `[data-role="omp.tray"]`].map(role => `${role}${top}`).join(", ");
     rules.push(
       `* { --rd-measure: ${layout.measure}px; }`,
       // Only the margin: a dialog keeps the layer's height, and so its own scrolling.
@@ -325,6 +353,8 @@ export function paneCss(layout: { beside: number; measure: number; touch: boolea
       `${docked} { margin-left: 0 !important; align-self: center !important; }`,
       `[data-role^="omp.editor"]${top} { max-width: ${layout.measure}px !important; }`,
       `[data-role^="omp.hud"]${top}, [data-role="omp.queue"]${top} { max-width: ${layout.measure - 16}px !important; }`,
+      // The tray joins the composer's top, a little narrower than it.
+      `[data-role="omp.tray"]${top} { max-width: ${layout.measure - 16}px !important; }`,
     );
   }
   if (layout.touch) {

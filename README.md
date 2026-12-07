@@ -92,6 +92,7 @@ Every Claude Code flag passes through: `claude-tsp --model opus`,
 | Shift+Tab | Step the permission mode: Ask, Accept edits, Plan, Auto |
 | Alt+P | Switch model; Alt+T turns thinking on or off; Alt+E steps the effort |
 | Alt+A | Show or hide the agents pane |
+| Alt+Shift+A | Move through the tray's cards by keyboard |
 | Ctrl+B | Send the running command or subagent to the background |
 | Ctrl+T, Ctrl+O | Show or hide the task list; expand every block |
 | Ctrl+R, Ctrl+S | Search prompt history; set the draft aside |
@@ -127,11 +128,20 @@ their panes open as sheets, and `/widgets` reaches their buttons by keyboard.
 
 ### Subagents
 
-A chip in the composer counts the session's subagents. Click it, press Alt+A,
-or open an agent's card, and they get a pane of their own: every agent at
-once, the ones at work with their last steps live, and one tap into any
-agent's conversation as it is written. On a desktop the pane sits beside the
-conversation; on a phone it is a drawer.
+What runs behind the conversation sits in a tray on top of the composer: a
+card for each subagent and background command under way (what it is doing,
+its model, its clock), and one card for everything that finished. Click a card
+for a closer look, with its last calls or its output and a Stop; Alt+Shift+A
+moves through the cards by keyboard; **Tape** lays the
+work out over time. At rest the tray folds to a mark over the composer. Tern
+draws it (0.9.40 and later, with its Agents tray setting on); elsewhere a chip
+in the composer says how many agents are working.
+
+Open a card, press Alt+A, or open an agent's row in the conversation, and the
+agents get a pane of their own: every agent at once, the ones at work with
+their last steps live, and one tap into any agent's conversation as it is
+written. On a desktop the pane sits beside the conversation; on a phone it is
+a drawer.
 
 ### Effort and Ultracode
 

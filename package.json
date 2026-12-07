@@ -1,6 +1,6 @@
 {
   "name": "claude-tsp",
-  "version": "1.4.0",
+  "version": "1.4.3",
   "private": true,
   "type": "module",
   "description": "A native Tern surface for Claude Code: semantic transcript, tool cards, diffs, subagents, approvals, pickers and a real composer over Claude Code's stream-json session.",
@@ -27,7 +27,7 @@
   },
   "claudeCode": {
     "minimum": "2.1.300",
-    "tested": "2.1.322"
+    "tested": "2.1.337"
   },
   "license": "MIT",
   "dependencies": {

@@ -9,12 +9,12 @@
  */
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import type { Key, Session, Surface, TspEvent } from "@stencil-hq/tern";
-import { spawnArgs, type Launch, type SpawnState } from "./args.js";
-import { Claude } from "./cc.js";
+import { type Launch, resumeArgs, spawnArgs, type SpawnState } from "./args.js";
+import { Claude, lastWords } from "./cc.js";
 import { isImagePath, readClipboardFilePaths, readClipboardImage, readClipboardText, readImageFile } from "./clipboard.js";
 import { standing, supported } from "./compat.js";
 import { TextEditor } from "./editor.js";
@@ -34,25 +34,27 @@ import { Setup } from "./features/setup.js";
 import { FileIndex } from "./files.js";
 import { rank } from "./fuzzy.js";
 import { Keymap, type Action } from "./keymap.js";
-import { Conversation, modelLabel, toolActivity, type Image, type Item, type Queued } from "./model.js";
+import { Conversation, modelLabel, sameModel, toolActivity, type Image, type Item, type Queued } from "./model.js";
 import { configDir, sessionFile, stateDir, stockPath } from "./paths.js";
-import { LOCAL_ALIAS, LOCAL_EFFORTS, localEffort, realWindow } from "./pi.js";
+import { LOCAL_ALIAS, LOCAL_EFFORTS, localEffort, realWindow, storedReasoning, withReasoning } from "./pi.js";
 import { chooseActions, Picker, type PickerOptions } from "./picker.js";
 import { drawn, uiButtons, uiNodes, type UiNode, type UiPress } from "./pluginui.js";
 import { Preferences } from "./preferences.js";
 import { PROFILE, SURFACE } from "./profile.js";
 import { providerIcon } from "./provider.js";
 import { BlockRegion } from "./region.js";
-import { latestSession, listSessions, readEntries, type SessionRow } from "./sessions.js";
+import { bytes, latestSession, listSessions, readEntries, type SessionRow } from "./sessions.js";
 import type { ShellPrefs } from "./shell.js";
-import { Signals, type RunStatus } from "./signals.js";
+import { RESUME_TOKEN_ENV, Signals, takeResumeToken, type RunStatus } from "./signals.js";
 import { installSplice } from "./splice.js";
-import { flareCss, paneCss, stylesheet } from "./theme.js";
+import { terminal } from "./terminal.js";
+import { coverCss, flareCss, paneCss, stylesheet } from "./theme.js";
 import { dropTraces, takeTrace, traced, traceFile, untraced, usesTracing } from "./trace.js";
 import { VERSION } from "./version.js";
-import { paneLayout } from "./view/agents.js";
+import { agentLive, paneLayout } from "./view/agents.js";
 import { dock, EDITOR_ID, errorBanner, MODES, type Attachment, type DockActions, type DockState } from "./view/dock.js";
-import { fileHref, firstLine, h, money, s, showPath, type EditEvent, type Node, type ViewCtx } from "./view/h.js";
+import { trayAct } from "./view/tray.js";
+import { fileHref, firstLine, h, money, plural, s, showPath, type EditEvent, type Node, type ViewCtx } from "./view/h.js";
 import { approvalPanel, completionPopup, fieldDialog, fieldInputId, pickerNode, QUESTION_INPUT_ID, questionPanel, sheet, toastNodes, type PickerItem, type Toast } from "./view/overlays.js";
 import { commandPane, diffHunks, toolTitle } from "./view/tools.js";
 import { greeting, TIPS, TranscriptView, welcome, type Power } from "./view/transcript.js";
@@ -124,6 +126,10 @@ export interface AppOptions {
 
 /** How long Clawd's powering down is played before the start screen is plain again. */
 const POWER_DOWN_MS = 1500;
+/** A stored conversation this large takes long enough to read that the wait is announced. */
+const SLOW_TO_OPEN = 100 * 1024 * 1024;
+/** Claude Code is brought back on its own once in this long: one that keeps going down is not started in a loop. */
+const REVIVE_ONCE_IN = 120_000;
 
 export class App implements Host {
   readonly conv = new Conversation();
@@ -167,6 +173,17 @@ export class App implements Host {
   #visible = true;
   /** What the terminal is told beside the drawing: the run status, the session's name, its folder. */
   readonly #signals: Signals;
+  /** The program a terminal runs to bring this session back, and the arguments the user gave it. */
+  readonly #launcher: string;
+  readonly #typed: readonly string[];
+  /** The session whose file is known to exist: only a stored conversation can be resumed. */
+  #storedSession = "";
+  /** Tern's features once it changed them (a setting was flipped, another window attached); null until then. */
+  #features: readonly string[] | null = null;
+  /** A send asked for while Claude Code was starting: it is made when the start is over. */
+  #heldSend: { priority: Queued["priority"] } | null = null;
+  /** When Claude Code was last started again after going down. */
+  #revivedAt = 0;
   /** How the last turn of this session left it: finished, failed, or at rest (also after a stop). */
   #settledStatus: RunStatus = { state: "idle" };
   #settledSession = "";
@@ -201,6 +218,7 @@ export class App implements Host {
   /** The stylesheet in force while a pane is open beside the conversation (empty: none). */
   #paneStyled = "";
   #flareStyled = false;
+  #coverStyled = false;
   /** Ultracode was on at the last look, and until when its switching off is still being played. */
   #powered = false;
   #spentUntil = 0;
@@ -212,6 +230,8 @@ export class App implements Host {
   #toastSeq = 0;
   #blobs = new WeakMap<object, string>();
   #renderTimer: NodeJS.Timeout | null = null;
+  /** A frame was left out because the pane was behind; one is drawn when it has caught up. */
+  #paneLate = false;
   #tick: NodeJS.Timeout | null = null;
   focus: string | null | undefined;
   #lastCtrlC = 0;
@@ -258,10 +278,16 @@ export class App implements Host {
   readonly #settings: Settings = new Settings(this);
 
   constructor(options: AppOptions) {
+    terminal.free();
     this.session = options.session;
     this.launch = options.launch;
     this.cwd = options.cwd;
-    this.#signals = new Signals(text => void process.stdout.write(text), "claude-tsp", options.cwd);
+    this.#signals = new Signals(text => void process.stdout.write(text), "claude-tsp", options.cwd, takeResumeToken());
+    // What a launcher of ours says about itself: its path, and how many of the arguments are its own.
+    this.#launcher = process.env.CLAUDE_TSP_LAUNCHER || process.argv[1] || "";
+    this.#typed = process.argv.slice(2 + (Number(process.env.CLAUDE_TSP_WRAPPED) || 0));
+    delete process.env.CLAUDE_TSP_LAUNCHER;
+    delete process.env.CLAUDE_TSP_WRAPPED;
     // However the process ends, no status record of ours outlives it.
     process.once("exit", () => this.#signals.close());
     this.files = new FileIndex(options.cwd);
@@ -272,6 +298,7 @@ export class App implements Host {
     this.applyStyles();
     this.vim.reset();
     this.conv.onToast = (text, tone) => this.toast(text, tone);
+    this.conv.since = Date.now();
     this.conv.permissionMode = options.launch.permissionMode ?? "default";
   }
 
@@ -337,17 +364,20 @@ export class App implements Host {
   async start(state: SpawnState, transcript: string | null = null, leaf?: string): Promise<void> {
     const bin = stockPath();
     this.#starting = true;
+    if (transcript) await this.#sayOpening(transcript);
     this.conv.reset();
     this.fold.clear();
     this.foldRev += 1;
     this.conv.sessionId = state.fork ? "" : (state.resume ?? state.sessionId ?? "");
     if (transcript && existsSync(transcript)) {
       try {
-        this.conv.loadEntries(readEntries(transcript), leaf);
+        this.conv.loadEntries(withReasoning(readEntries(transcript), storedReasoning(basename(transcript, ".jsonl"))), leaf);
       } catch (error) {
         this.toast(`Could not read the session: ${(error as Error).message}`, "error");
       }
       if (!state.fork) this.conv.sessionId = state.resume ?? "";
+      // With no model asked for, the chip names the session's own from the first frame, not the last one's.
+      if (!state.model) this.modelValue = "";
     }
     if (state.name) this.conv.sessionName = state.name;
     this.schedule();
@@ -363,8 +393,7 @@ export class App implements Host {
     });
     cc.on("exit", ({ code, signal }: { code: number | null; signal: string | null }) => {
       if (this.#stopping || this.swapping || cc !== this.cc) return;
-      const tail = cc.stderr.trim().slice(-1200);
-      this.#fatal(`Claude Code exited (${signal ?? code})${tail ? `\n\n${tail}` : ""}`);
+      void this.#wentDown(signal ? `crashed (${signal})` : `exited (${code})`, lastWords(cc.stderr));
     });
     try {
       const init = await cc.request("initialize", { hooks: { PreToolUse: [{ matcher: "Bash", hookCallbackIds: ["trace"] }] }, promptSuggestions: this.prefs.suggestions, agentProgressSummaries: true, forwardSubagentText: true, perTaskStopAffordance: true }, 60_000);
@@ -414,6 +443,65 @@ export class App implements Host {
     this.statusLineAt = 0;
     this.runStatusLine();
     this.schedule();
+    const held = this.#heldSend;
+    this.#heldSend = null;
+    if (held && cc === this.cc) void this.submit(undefined, held.priority);
+  }
+
+  /**
+   * Claude Code went down unasked. A session that was running is started again where it stood. One that never
+   * came up, or that goes down again within two minutes, stays down and says why: a send then tries once more.
+   */
+  async #wentDown(how: string, words: string): Promise<void> {
+    // One that does not come up (a session it refuses to resume, a flag it does not know) has its own reason to give.
+    const again = !this.#starting && Date.now() - this.#revivedAt < REVIVE_ONCE_IN;
+    if (this.#starting || again || !this.#storedPath()) {
+      this.#fatal(`Claude Code ${how}${again ? " again and was left down. A message starts it once more." : ""}${words ? `\n\n${words}` : ""}`);
+      return;
+    }
+    const lost = this.#underWay();
+    if (!(await this.#revive(`Claude Code ${how}`))) return;
+    const said = `Claude Code ${how} and was started again in this session.${lost ? ` ${lost}: send a message to go on.` : ""}`;
+    this.conv.add({ kind: "notice", text: `${said}${words ? `\n\n${words}` : ""}`, tone: "warning" }, "n");
+    if (lost) this.#settle({ state: "error", msg: said });
+    if (!this.#visible) this.#notify(`${PROFILE.name} was started again`, said);
+    this.schedule();
+  }
+
+  /** What goes down with Claude Code, in words: the turn, and the work in the background (agents, commands, monitors). */
+  #underWay(): string {
+    const agents = this.conv.items.filter(item => item.kind === "agent" && agentLive(item)).length;
+    // A command the turn itself is waiting on is the turn's, not the background's.
+    const waited = new Set(this.conv.items.filter(step => step.status === "running" || step.status === "pending").map(step => step.toolCallId));
+    const tasks = [...this.conv.background.values()].filter(task => !(task.toolUseId && waited.has(task.toolUseId))).length;
+    const behind = [agents ? plural(agents, "agent") : "", tasks ? plural(tasks, "background task") : ""].filter(Boolean).join(" and ");
+    return [this.conv.busy ? "The turn under way was cut off" : "", behind ? `${behind} ended with it` : ""].filter(Boolean).join(", and ");
+  }
+
+  /** The stored conversation of the session on screen, if it has one. */
+  #storedPath(): string | null {
+    const path = this.conv.sessionId ? sessionFile(this.cwd, this.conv.sessionId) : "";
+    return path && existsSync(path) ? path : null;
+  }
+
+  /** Starts Claude Code again in the session on screen, as the sitting left it (its model, mode and effort). */
+  async #revive(why: string): Promise<boolean> {
+    const stored = this.#storedPath();
+    if (!stored) return false;
+    this.#revivedAt = Date.now();
+    this.lastError = "";
+    this.toast(`${why}: starting it again in this session…`, "warning");
+    await this.restart({ resume: this.conv.sessionId }, stored);
+    return !this.cc.exited;
+  }
+
+  /** A conversation of hundreds of megabytes takes seconds to read and nothing is drawn meanwhile: said first. */
+  async #sayOpening(transcript: string): Promise<void> {
+    const size = statSync(transcript, { throwIfNoEntry: false })?.size ?? 0;
+    if (size < SLOW_TO_OPEN) return;
+    this.toast(`Opening a session of ${bytes(size)}…`);
+    this.render();
+    await terminal.flushed(250);
   }
 
   /** Replaces the running process: a resume, a rewind, a fork, or a restart after the TUI had the session. */
@@ -467,7 +555,12 @@ export class App implements Host {
     this.conv.ultracode = applied.ultracode === true;
     this.conv.ultracodeAvailable = applied.ultracodeAvailable === true;
     const wanted = asked ?? (typeof settings?.effective?.model === "string" ? settings.effective.model : null);
-    const model = this.models.find(entry => entry.value === wanted) ?? this.models.find(entry => entry.value !== "default" && (entry.resolvedModel ?? entry.value) === this.conv.model) ?? this.models.find(entry => (entry.resolvedModel ?? entry.value) === this.conv.model);
+    const resolved = (entry: ModelInfo): string => entry.resolvedModel ?? entry.value;
+    const named = this.models.find(entry => entry.value === wanted);
+    // Unasked, the settings name only the default. A resumed session is put back on its own model by Claude
+    // Code, and the chip must name the one that will answer.
+    const stands = named && (asked !== null || !this.conv.model || sameModel(resolved(named), this.conv.model));
+    const model = (stands ? named : undefined) ?? this.models.find(entry => entry.value !== "default" && resolved(entry) === this.conv.model) ?? this.models.find(entry => resolved(entry) === this.conv.model) ?? named;
     this.modelValue = model?.value ?? wanted ?? "";
     // claude-pi's local model takes its effort from the plugin, not from Claude Code.
     if (this.local()) {
@@ -485,7 +578,11 @@ export class App implements Host {
   /** A model as people name it: `Fable 5.2`, or the label a custom row gives it. */
   modelName(model: ModelInfo | undefined = this.modelInfo()): string {
     if (!model) return modelLabel(this.conv.model);
-    if (/^claude-/.test(model.value)) return model.displayName || modelLabel(model.value);
+    if (/^claude-/.test(model.value)) {
+      // A custom row's label says what it stands for ("DeepSeek …"); Claude's own row may give the family alone.
+      const own = modelLabel(model.value);
+      return model.displayName && !own.startsWith(model.displayName) ? model.displayName : own;
+    }
     const resolved = modelLabel(model.resolvedModel ?? "");
     return resolved && !/^claude-/.test(resolved) ? resolved : firstLine(model.description.split(" · ")[0] ?? model.displayName, 40) || model.displayName;
   }
@@ -614,7 +711,7 @@ export class App implements Host {
   #pluginBand(): Node | null {
     const band = this.#uiBand ? uiNodes(this.#uiBand, this.#pluginPress, "band") : [];
     const panes = this.#uiPanes.map(pane =>
-      h("button", { key: `pane-${pane.id.replace(/[^\w-]/g, "_")}`, role: "omp.btn", text: pane.title, size: "sm", icon: "panel", title: `Open the ${pane.title} pane${pane.plugin ? ` (${pane.plugin})` : ""}`, onClick: () => this.#openPane(pane.id) }),
+      h("button", { key: `pane-${pane.id.replace(/[^\w-]/g, "_")}`, role: "omp.btn", text: pane.title, size: "sm", icon: "sidebar", title: `Open the ${pane.title} pane${pane.plugin ? ` (${pane.plugin})` : ""}`, onClick: () => this.#openPane(pane.id) }),
     );
     if (!band.length && !panes.length) return null;
     return h("col", { key: "plugin-ui", role: "claude.plugin.band", gap: "xs" }, [...band, panes.length ? h("row", { key: "panes", gap: "xs", wrap: true }, panes) : null]);
@@ -685,12 +782,21 @@ export class App implements Host {
     }
     this.#settle({ state: "error", msg: message });
     this.#starting = false;
+    this.#heldSend = null;
     this.schedule();
   }
 
-  async quit(): Promise<void> {
+  /**
+   * Ends the session. `by` the user (a command, the keys): the terminal is told
+   * not to bring it back. Otherwise the pane or the terminal went away, and the
+   * session is one to restore.
+   */
+  async quit(by: "user" | "end" = "end"): Promise<void> {
     if (this.#stopping) return;
     this.#stopping = true;
+    if (by === "user" && !this.relaunch) this.#signals.forget();
+    // The same command started again in this tab reports for itself: it needs the token back.
+    else if (this.relaunch && this.#signals.resumeToken) process.env[RESUME_TOKEN_ENV] = this.#signals.resumeToken;
     if (this.#tick) clearInterval(this.#tick);
     if (this.#renderTimer) clearTimeout(this.#renderTimer);
     this.#saveHistory();
@@ -701,12 +807,29 @@ export class App implements Host {
     await Promise.race([this.cc?.stop() ?? Promise.resolve(), new Promise(done => setTimeout(done, 2600))]);
     this.#signals.close();
     await this.session.close();
+    // The last writes put the terminal's modes back: they are given two seconds to arrive.
+    await terminal.flushed(2000);
+    terminal.hold();
   }
 
   /** Gives the terminal back without a session having run: stock Claude Code takes it from here. */
   release(): void {
     this.#stopping = true;
+    // Stock Claude Code is not a program that reports: it may pass the token on.
+    if (this.#signals.resumeToken) process.env[RESUME_TOKEN_ENV] = this.#signals.resumeToken;
     this.#signals.close();
+    terminal.hold();
+  }
+
+  /**
+   * The command that brings this session back: the launcher with the flags it
+   * was given, on this conversation once it is stored. The model and effort are
+   * left to the session, which keeps its own.
+   */
+  #resumeCommand(): string[] {
+    const id = this.conv.sessionId;
+    if (id && id !== this.#storedSession && existsSync(sessionFile(this.cwd, id))) this.#storedSession = id;
+    return [this.#launcher, ...resumeArgs(this.#typed, id && id === this.#storedSession ? id : null)];
   }
 
   // ───────────────────────────────────────────────────────────── Claude's records
@@ -903,7 +1026,7 @@ export class App implements Host {
         ...(this.models.find(model => model.value === this.modelValue)?.supportsAutoMode ? [{ id: "auto", label: "Yes, and use auto mode", deny: false, answer: allow({ updatedPermissions: [{ type: "setMode", mode: "auto", destination: "session" }] }) }] : []),
         { id: "edits", label: "Yes, and accept edits automatically", deny: false, answer: allow({ updatedPermissions: [{ type: "setMode", mode: "acceptEdits", destination: "session" }] }) },
         { id: "manual", label: "Yes, and approve each edit", deny: false, answer: allow({ updatedPermissions: [{ type: "setMode", mode: "default", destination: "session" }] }) },
-        { id: "tell", label: "No, keep planning: tell Claude what to change", deny: true, answer: null },
+        { id: "tell", label: "No, keep planning", detail: "tell Claude what to change", deny: true, answer: null },
       ];
     } else {
       const display = String(request.display_name ?? toolTitle(tool));
@@ -1164,7 +1287,8 @@ export class App implements Host {
    * the outstanding frames are taken as received and drawing goes on.
    */
   #unstall(): void {
-    if (!this.surface.blocked) {
+    // Tern is not reading the pane at all: no acknowledgement was lost, and another frame would only wait.
+    if (!this.surface.blocked || terminal.waiting) {
       this.#blockedSince = 0;
       return;
     }
@@ -1172,6 +1296,19 @@ export class App implements Host {
     if (Date.now() - this.#blockedSince < 5000) return;
     this.#blockedSince = 0;
     this.surface.acknowledge(this.surface.seq);
+  }
+
+  /**
+   * The pane is not taking what was written (see `terminal.ts`): this frame is left out, and the state as it
+   * stands by then is drawn once the pane has caught up.
+   */
+  #drawWhenRead(): void {
+    if (this.#paneLate) return;
+    this.#paneLate = true;
+    terminal.caughtUp(() => {
+      this.#paneLate = false;
+      this.schedule();
+    });
   }
 
   /** Redraws soon; many changes in one tick make one frame. */
@@ -1240,6 +1377,7 @@ export class App implements Host {
       showUsage: this.prefs.showUsage,
       showCharts: this.prefs.showCharts,
       compactTools: this.prefs.compactTools,
+      narrow: this.#narrow(),
       fold: this.fold,
       shell: this.#shellPrefs,
       foldRev: this.foldRev,
@@ -1257,6 +1395,14 @@ export class App implements Host {
           this.toast("Message copied to the composer");
         },
         retry: () => void this.#retry(),
+        showEarlier: all => {
+          // What was the top stays where the reading was: the stretch before it opens above.
+          const top = this.conv.drawnFrom;
+          this.conv.showEarlier(all ? Number.POSITIVE_INFINITY : undefined);
+          this.render();
+          const target = top ? this.main.locate(top) : undefined;
+          if (target) this.surface.reveal(target, "start");
+        },
         pickModel: () => this.dials.pickModel(),
         login: () => void this.#login(""),
         openAgent: item => this.#agents.togglePane(item),
@@ -1424,6 +1570,7 @@ export class App implements Host {
     this.#signals.status(this.#runStatus());
     if (!process.env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE) this.#signals.title(this.#tabTitle());
     this.#signals.folder(this.cwd);
+    if (this.#signals.resumeToken && this.#launcher) this.#signals.resume(this.#resumeCommand(), this.cwd);
   }
 
   #activity(): string {
@@ -1432,13 +1579,29 @@ export class App implements Host {
     for (let index = this.conv.items.length - 1; index >= 0; index -= 1) {
       const item = this.conv.items[index]!;
       if (item.kind === "user") break;
-      if (item.kind === "agent" && !item.background && (item.agentStatus === "running" || item.agentStatus === "pending")) return `Running ${item.agentType && item.agentType !== "general-purpose" ? item.agentType : "a subagent"}${item.activity ? `: ${firstLine(item.activity, 50)}` : ""}`;
+      if (item.kind === "agent" && !item.background && (item.agentStatus === "running" || item.agentStatus === "pending")) {
+        // "Running agent: Running …" said it twice: who works, then what it runs.
+        const who = item.agentType && item.agentType !== "general-purpose" ? item.agentType : "";
+        return item.activity ? `${who ? `${who.charAt(0).toUpperCase()}${who.slice(1)}` : "Subagent"}: ${firstLine(item.activity, 60).replace(/^Running\s+/, "")}` : `Running ${who || "a subagent"}`;
+      }
       if (item.kind === "tool" && (item.status === "running" || item.status === "pending")) return toolActivity({ ...item, args: { ...item.args, ...(item.args?.file_path ? { file_path: showPath(String(item.args.file_path), this.cwd) } : {}) } });
       if (item.kind === "thinking" && item.status === "running") return "Thinking";
       if (item.kind === "assistant" && item.status === "running") return "Writing";
     }
     if (this.conv.hook) return `Running hook ${firstLine(this.conv.hook, 60)}`;
     return this.conv.shell ? `Running ${firstLine(this.conv.shell.text, 60)}` : "Working";
+  }
+
+  /**
+   * Whether the conversation's column is about a phone wide: a narrow pane, or a wider one that the agents pane
+   * shares (an unfolded phone with the pane beside the conversation leaves it some 430px).
+   */
+  #narrow(): boolean {
+    const cols = this.session.caps.cols;
+    if (cols < 100) return true;
+    if (!this.#agents.paneOpen) return false;
+    const pane = paneLayout(cols);
+    return pane.beside > 0 && pane.measure < 600;
   }
 
   #blocked(): boolean {
@@ -1455,15 +1618,29 @@ export class App implements Host {
       modelIcon: this.modelIcon(),
       effort: this.thinkingOff ? "off" : this.conv.effort,
       update: this.update.offer()?.version ?? "",
-      narrow: this.session.caps.cols < 100,
+      narrow: this.#narrow(),
       reasoning: this.levels().length > 1 || this.thinkingOff,
       blocked: this.#blocked(),
       starting: this.#starting,
       activity: this.#activity(),
       showTasks: this.prefs.showTasks,
       stashed: Boolean(this.#stash),
+      tray: this.#has("tray"),
       blob: this.#blob,
     };
+  }
+
+  /**
+   * About how many letters one row of an approval's answers holds on a phone: the column's cells less the row's
+   * number and padding. A column that the agents pane narrows is some 46 cells wide whatever the pane's count says.
+   */
+  #answerRoom(): number {
+    return Math.min(this.session.caps.cols, 46) - 4;
+  }
+
+  /** Whether Tern offers a feature now: what its `hello` said, as later `features` events changed it. */
+  #has(feature: string): boolean {
+    return (this.#features ?? this.session.caps.features).includes(feature);
   }
 
   #dockActions(): DockActions {
@@ -1507,6 +1684,7 @@ export class App implements Host {
 
   render(): void {
     if (this.#stopping) return;
+    if (terminal.behind) return this.#drawWhenRead();
     this.#signal();
     if (this.surface.closed) return;
     const ctx = this.viewCtx();
@@ -1518,7 +1696,7 @@ export class App implements Host {
     const approval = this.approvals[0];
     const above = approval
       ? approvalPanel(
-          { title: approval.title, ...(approval.origin ? { origin: approval.origin } : {}), ...(approval.reason ? { reason: approval.reason } : {}), preview: approval.preview(), details: approval.details, choices: approval.choices, selected: approval.selected, expanded: approval.expanded, expandable: approval.expandable },
+          { title: approval.title, ...(approval.origin ? { origin: approval.origin } : {}), ...(approval.reason ? { reason: approval.reason } : {}), preview: approval.preview(), details: approval.details, choices: approval.choices, ...(this.#narrow() ? { room: this.#answerRoom() } : {}), selected: approval.selected, expanded: approval.expanded, expandable: approval.expandable },
           {
             take: id => this.#answerApproval(approval, id),
             approve: () => this.#answerApproval(approval, approval.choices.find(choice => !choice.deny)?.id ?? null),
@@ -1572,6 +1750,7 @@ export class App implements Host {
               selected: this.#questionOptions(question)[question.selected]?.id ?? "o0",
               other: question.editor,
               answered: question.picked.filter(set => set.size).length,
+              narrow: this.#narrow(),
             },
             {
               take: id => {
@@ -1604,7 +1783,7 @@ export class App implements Host {
     if (this.picker) {
       const picker = this.picker;
       layer.push(
-        pickerNode(picker.view(), {
+        pickerNode(picker.view(this.#narrow()), {
           select: id => {
             picker.selected = id;
             picker.confirm = null;
@@ -1636,12 +1815,20 @@ export class App implements Host {
     }
     const effortUi = this.dials.effortNode();
     if (effortUi) layer.push(effortUi);
+    const tapeUi = this.#has("tray") ? this.#agents.tapeNode() : null;
+    if (tapeUi) layer.push(tapeUi);
+    // What glows on the page would show through a dialog's glass: it is put out while one is open.
+    const covered = Boolean(this.picker || this.#settings.screen || this.sheet || effortUi || tapeUi);
+    if (covered !== this.#coverStyled && this.session.caps.features.includes("styles")) {
+      this.#coverStyled = covered;
+      this.surface.stylesheet("claude-tsp-cover", covered ? coverCss() : null);
+    }
     if (this.sheet) {
       const open = this.sheet;
       layer.push(sheet(open.id, open.head, open.size, open.body(), () => this.closeSheet(), open.extra?.() ?? []));
     }
     layer.push(...toastNodes(this.#toasts));
-    this.surface.render({ dock: dock(conv, this.#dockState(), this.#dockActions(), [banner, field ? null : above, field || above ? null : this.#pluginBand()], instead), layer: h("col", { key: "layer" }, layer) });
+    this.surface.render({ dock: dock(conv, this.#dockState(), this.#dockActions(), [banner, field ? null : above, field || above ? null : this.#pluginBand()], instead, this.#has("tray") ? this.#agents.tray() : null), layer: h("col", { key: "layer" }, layer) });
 
     const mainOps = this.main.ops(main, this.surface.id);
     if (mainOps.length) this.surface.send(mainOps);
@@ -1661,13 +1848,13 @@ export class App implements Host {
         for (const id of this.#settled) if (!live.has(id)) this.#settled.delete(id);
       }
     }
-    const focus = this.picker || this.#settings.screen || this.sheet || this.rewind.state || this.dials.effortUi ? null : field ? fieldInputId(field.multiline) : question ? (question.editor ? QUESTION_INPUT_ID : null) : EDITOR_ID;
+    const focus = this.picker || this.#settings.screen || this.sheet || this.rewind.state || this.dials.effortUi || tapeUi ? null : field ? fieldInputId(field.multiline) : question ? (question.editor ? QUESTION_INPUT_ID : null) : EDITOR_ID;
     if (focus !== this.focus) {
       this.focus = focus;
       this.surface.focus(focus);
     }
     // The retry wait counts down without an event to cause it.
-    const ticking = Boolean(conv.retry);
+    const ticking = Boolean(conv.retry) || Boolean(tapeUi);
     if (ticking && !this.#tick) this.#tick = setInterval(() => this.schedule(), 500);
     else if (!ticking && this.#tick) {
       clearInterval(this.#tick);
@@ -1722,10 +1909,25 @@ export class App implements Host {
         // A fold with no handler of its own: remember it by node id so a redraw keeps it.
         this.fold.set(event.id.split(".").at(-1) ?? event.id, event.collapsed === true);
         break;
-      case "action":
+      case "action": {
+        const asked = trayAct(event.act, event.value);
+        if (asked) {
+          this.#agents.trayAction(asked.name, asked.ref);
+          break;
+        }
         if (event.id === "layer.picker" && this.picker) void this.#pickerAction(this.picker, event.act, typeof event.value === "string" ? event.value : undefined);
         else if (event.id === "layer.prefs" && this.#settings.screen) this.#settings.action(event.act, typeof event.value === "string" ? event.value : undefined);
         break;
+      }
+      case "unknown": {
+        // The SDK this is built on does not know the event yet: Tern switched a feature on or off.
+        const raw = event.raw as { ev?: unknown; features?: unknown };
+        if (raw.ev === "features" && Array.isArray(raw.features)) {
+          this.#features = raw.features.map(String);
+          this.schedule();
+        }
+        break;
+      }
       case "select":
         if (event.id === "layer.prefs" && this.#settings.screen) this.#settings.screen.focus = event.item;
         break;
@@ -1763,6 +1965,8 @@ export class App implements Host {
     if (process.env.CLAUDE_TSP_KEYLOG) appendFileSync(process.env.CLAUDE_TSP_KEYLOG, `${JSON.stringify(pressed)}\n`);
     if (this.keymap.action(key) === "app.clear") return this.#ctrlC();
     if (this.dials.effortUi) return this.dials.effortKey(key);
+    // The Tape is Tern's to move through; a key that reaches here anyway only closes it.
+    if (this.#agents.tapeOpen) return void (key.name === "escape" && this.#agents.closeTape());
     if (this.sheet) return this.#sheetKey(key);
     if (this.#settings.screen) return this.#settings.key(key);
     if (this.picker) return this.#pickerKey(this.picker, key);
@@ -1779,6 +1983,7 @@ export class App implements Host {
       this.dials.effortUi = null;
       return;
     }
+    if (this.#agents.closeTape()) return;
     if (this.sheet) return this.closeSheet();
     if (this.#settings.screen) {
       this.#settings.screen = null;
@@ -1789,7 +1994,7 @@ export class App implements Host {
     if (this.field) return this.#closeField(null);
     if (this.questions[0]) return this.#finishQuestion(this.questions[0], false);
     if (this.approvals[0]) return this.#answerApproval(this.approvals[0], null);
-    if (now - this.#lastCtrlC < 1500) return this.quit();
+    if (now - this.#lastCtrlC < 1500) return this.quit("user");
     this.#lastCtrlC = now;
     if (!this.editor.empty) {
       this.editor.remember(this.editor.expanded());
@@ -2047,7 +2252,7 @@ export class App implements Host {
         return true;
       case "app.exit":
         if (!editor.empty || this.conv.busy) return false;
-        await this.quit();
+        await this.quit("user");
         return true;
       case "app.editor.external":
         await this.#externalEditor();
@@ -2094,6 +2299,10 @@ export class App implements Host {
         return true;
       case "app.agents.pane":
         this.#agents.togglePane();
+        return true;
+      case "app.agents.tray":
+        // Tern takes two Up in a row for this, on an empty draft; here the first Up brings back the last message.
+        if (!this.#has("tray") || !this.#agents.focusTray()) this.toast("Nothing is running in the background");
         return true;
       case "app.agents.kill":
         await this.#agents.killAll();
@@ -2179,7 +2388,7 @@ export class App implements Host {
       { name: "new", description: "Start a new conversation (the current one stays on disk)", icon: "plus", run: () => this.sessions.startNew() },
       { name: "clear", description: "Start a new conversation (the current one stays on disk)", icon: "eraser", run: () => this.sessions.startNew() },
       { name: "rewind", description: "Go back to an earlier message and restore the files", icon: "rewind", run: () => this.rewind.open() },
-      { name: "fork", description: "Start a new session from an earlier message", icon: "fork", run: () => this.sessions.pickFork() },
+      { name: "fork", description: "Start a new session from an earlier message", icon: "branch", run: () => this.sessions.pickFork() },
       { name: "tree", description: "Jump to any point of this session, on any branch", icon: "branch", run: () => this.sessions.pickTree() },
       { name: "branch", description: "Copy this conversation into a new session", icon: "copy", run: () => this.sessions.branch() },
       { name: "context", description: "Show what fills the context window", icon: "context", value: percent, run: () => this.#info.context() },
@@ -2254,8 +2463,8 @@ export class App implements Host {
       { name: "tui", description: "Open this session in Claude Code's own terminal UI, then return here", icon: "terminal", hint: "[/command]", run: args => this.tui(args) },
       { name: "hotkeys", description: "Show keyboard shortcuts", icon: "keyboard", run: () => this.#info.hotkeys() },
       { name: "help", description: "Show keyboard shortcuts and commands", icon: "help", run: () => this.#info.hotkeys() },
-      { name: "exit", description: `Exit ${PROFILE.name}`, icon: "x", run: () => this.quit() },
-      { name: "quit", description: `Exit ${PROFILE.name}`, icon: "x", run: () => this.quit() },
+      { name: "exit", description: `Exit ${PROFILE.name}`, icon: "x", run: () => this.quit("user") },
+      { name: "quit", description: `Exit ${PROFILE.name}`, icon: "x", run: () => this.quit("user") },
     ];
     const names = new Set(local.map(command => command.name));
     const remote = this.remote.filter(command => !names.has(command.name) && !command.name.startsWith("__"));
@@ -2352,9 +2561,20 @@ export class App implements Host {
     const text = (explicit ?? editor.expanded()).trim();
     const images = this.attachments;
     if (!text && !images.length) return;
-    if (this.#starting || this.cc?.exited) {
-      this.toast(this.#starting ? `${PROFILE.name} is still starting` : `${PROFILE.name} is not running: /new starts it again`, "warning");
+    if (this.#starting) {
+      // Sent too early is not sent in vain: it goes as soon as Claude Code is ready, as it then stands in the draft.
       if (explicit !== undefined) editor.set(text);
+      if (!this.#heldSend) this.toast(`${PROFILE.name} is still starting: this is sent as soon as it is ready`);
+      this.#heldSend = { priority };
+      return;
+    }
+    if (this.cc?.exited) {
+      if (explicit !== undefined) editor.set(text);
+      // What is sent to a process that went down brings it back, and goes to it once it is ready.
+      if (this.#storedPath()) {
+        this.#heldSend = { priority };
+        void this.#revive(`${PROFILE.name} is not running`);
+      } else this.toast(`${PROFILE.name} is not running: /new starts it again`, "warning");
       return;
     }
     if (explicit === undefined) {
@@ -2621,6 +2841,8 @@ export class App implements Host {
     process.stdin.setRawMode?.(false);
     process.stdin.pause();
     if (note) process.stdout.write(`${note}\n`);
+    await terminal.flushed(2000);
+    terminal.hold();
     try {
       await new Promise<void>((done, fail) => {
         const child = spawn(bin, args, { stdio: "inherit", cwd: this.cwd, env: { ...process.env, ...env } });
@@ -2628,6 +2850,7 @@ export class App implements Host {
         child.on("exit", () => done());
       });
     } finally {
+      terminal.free();
       process.stdin.setRawMode?.(true);
       process.stdin.resume();
       // The child may have switched bracketed paste off on its way out.

@@ -2,7 +2,7 @@
 // and `plainLabel` (src/view/h.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chooseActions } from "../dist/picker.js";
+import { chooseActions, Picker } from "../dist/picker.js";
 import { plainLabel } from "../dist/view/h.js";
 import { kv } from "../dist/view/overlays.js";
 
@@ -33,4 +33,26 @@ test("plainLabel drops a leading heading marker and any emphasis marks", () => {
   assert.equal(plainLabel("  # indented"), "  # indented");
   assert.equal(plainLabel("####### seven"), "####### seven");
   assert.equal(plainLabel(""), "");
+});
+
+test("on a phone a picker's footer has the short labels, and only the buttons of the tab in view", () => {
+  const picker = new Picker({
+    props: { title: "Plugins" },
+    items: [{ id: "a", label: "a", group: "mine" }],
+    tabs: [{ id: "mine", label: "Yours", test: item => item.group === "mine" }, { id: "market", label: "Marketplace", test: item => item.group === "market" }],
+    tab: "mine",
+    actions: [
+      { id: "details", label: "Details", primary: true },
+      { id: "install", label: "Install", tab: "market" },
+      { id: "toggle", label: "Enable / disable", short: "On / off", tab: "mine" },
+      { id: "close", label: "Close", end: true },
+    ],
+  });
+  const labels = narrow => picker.view(narrow).actions.map(action => action.label);
+  assert.deepEqual(labels(false), ["Details", "Install", "Enable / disable", "Close"]);
+  assert.deepEqual(labels(true), ["Details", "On / off", "Close"]);
+  picker.tab = "market";
+  assert.deepEqual(labels(true), ["Details", "Install", "Close"]);
+  // What Tern is sent carries neither of the two fields.
+  assert.deepEqual(Object.keys(picker.view(true).actions[1]).sort(), ["id", "label"]);
 });

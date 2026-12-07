@@ -82,7 +82,8 @@ export function uiNodes(node: UiNode | undefined, press: (target: UiPress) => vo
           role: "omp.btn",
           text: props.hotkey ? `${label}` : label,
           size: "sm",
-          ...(props.variant === "primary" || props.primary ? { variant: "primary" } : {}),
+          // Tern draws a chat's buttons by tone, not by variant.
+          ...(props.variant === "primary" || props.primary ? { variant: "primary", tone: "accent" } : {}),
           title: props.hotkey ? `${label}  ${props.hotkey}` : label,
           ...(target?.plugin && typeof target.handle === "number" ? { onClick: () => press({ plugin: target.plugin!, handle: target.handle!, ...(props.key ? { key: String(props.key) } : {}) }) } : { disabled: true }),
         }),

@@ -8,12 +8,18 @@
  *   tab would look busy for as long as the session is open;
  * - the session's name as the title (OSC 0), which names the tab;
  * - the folder the session works in (OSC 7), when it is not the one it was
- *   started in.
+ *   started in;
+ * - the command that brings this session back, in the Program Resume
+ *   Protocol (OSC 7577): a terminal that restarts runs it again in the tab,
+ *   so the conversation is there as it was left. Only a terminal that put its
+ *   token in the environment takes it.
  *
  * Each is written only when it changes. The status record is removed when the
  * session ends, so nothing stale is left behind in the shell's terminal.
  */
+import { createHash } from "node:crypto";
 import { hostname } from "node:os";
+import { isAbsolute } from "node:path";
 
 /** What a blocked session waits on. */
 export type BlockedKind = "permission" | "question" | "auth";
@@ -62,6 +68,51 @@ export function folderReport(path: string, host = hostname()): string {
   return `${OSC}7;file://${host}${path.split("/").map(encodeURIComponent).join("/")}${BEL}`;
 }
 
+/** The environment variable a terminal gives the first program of a tab its OSC 7577 token in. */
+export const RESUME_TOKEN_ENV = "OSC7577_TOKEN";
+/** A whole report may be 2048 bytes and name 64 arguments: what every terminal takes. */
+const RESUME_MAX_BYTES = 2048;
+const RESUME_MAX_ARGS = 64;
+const CONTROL = /[\x00-\x1f\x7f-\x9f]/;
+
+/**
+ * Takes the terminal's token out of the environment: what this program starts
+ * (Claude Code, the commands it runs, a shell) must not be able to name a
+ * command for the terminal to run. Empty when there is none or it is malformed.
+ */
+export function takeResumeToken(env: NodeJS.ProcessEnv = process.env): string {
+  const raw = env[RESUME_TOKEN_ENV];
+  if (raw === undefined) return "";
+  delete env[RESUME_TOKEN_ENV];
+  return /^[A-Za-z0-9_-]{22,64}$/.test(raw) ? raw : "";
+}
+
+/** A report body with its authentication: SHA-256 over the body, a colon and the token. */
+function signed(body: string, token: string): string {
+  return `${OSC}7577;${body}:mac=${createHash("sha256").update(`${body}:${token}`).digest("hex")}${ST}`;
+}
+
+/**
+ * The OSC 7577 report naming `argv`, run in `cwd`, as what resumes the program
+ * `pid`. Null when the command cannot be reported: a program that is neither
+ * an absolute path nor a bare name, a control character, a relative folder,
+ * too many arguments or too long a report.
+ */
+export function resumeReport(argv: readonly string[], cwd: string, token: string, pid: number, time: number): string | null {
+  const program = argv[0] ?? "";
+  if (!token || !program || argv.length > RESUME_MAX_ARGS) return null;
+  if (!isAbsolute(program) && (program.includes("/") || program.startsWith("-") || program === "." || program === "..")) return null;
+  if (argv.some(arg => CONTROL.test(arg)) || !isAbsolute(cwd) || CONTROL.test(cwd)) return null;
+  const base64 = (text: string): string => Buffer.from(text, "utf8").toString("base64");
+  const report = signed(`pid=${pid}:time=${time}:argv=${argv.map(base64).join(",")}:cwd=${base64(cwd)}`, token);
+  return Buffer.byteLength(report, "utf8") > RESUME_MAX_BYTES ? null : report;
+}
+
+/** The OSC 7577 report that removes the record of the program `pid`. */
+export function resumeClear(token: string, pid: number, time: number): string {
+  return signed(`pid=${pid}:time=${time}:clear=1`, token);
+}
+
 /** Writes each signal when it changes, and takes the status record back at the end. */
 export class Signals {
   readonly #write: (text: string) => void;
@@ -72,12 +123,47 @@ export class Signals {
   #title = "";
   #folder: string;
   #closed = false;
+  /** The terminal's OSC 7577 token; empty when it gave none. */
+  readonly #token: string;
+  /** The resume command as last reported, and when: a terminal takes a report only if it is later than the last. */
+  #resume = "";
+  #resumeAt = 0;
 
   /** `folder` is where the session was started: what the shell has already reported. */
-  constructor(write: (text: string) => void, app: string, folder: string) {
+  constructor(write: (text: string) => void, app: string, folder: string, token = "") {
     this.#write = write;
     this.#app = app;
     this.#folder = folder;
+    this.#token = token;
+  }
+
+  /** The time of the next resume report, in seconds: now, and later than the one before. */
+  #resumeTime(): number {
+    this.#resumeAt = Math.max(Math.floor(Date.now() / 1000), this.#resumeAt + 1);
+    return this.#resumeAt;
+  }
+
+  /** Names the command that brings this session back, run in `cwd`. */
+  resume(argv: readonly string[], cwd: string): void {
+    if (this.#closed || !this.#token) return;
+    const given = JSON.stringify([argv, cwd]);
+    if (given === this.#resume) return;
+    const report = resumeReport(argv, cwd, this.#token, process.pid, this.#resumeTime());
+    if (!report) return;
+    this.#resume = given;
+    this.#write(report);
+  }
+
+  /** The user ended the session: nothing is to be brought back. */
+  forget(): void {
+    if (this.#closed || !this.#token || !this.#resume) return;
+    this.#resume = "";
+    this.#write(resumeClear(this.#token, process.pid, this.#resumeTime()));
+  }
+
+  /** The token, for the same command started again in this tab (after an update). */
+  get resumeToken(): string {
+    return this.#token;
   }
 
   status(status: RunStatus): void {

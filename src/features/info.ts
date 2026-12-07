@@ -225,6 +225,7 @@ export class Info {
       ...bound("app.effort.decrease", "Less effort"),
       ...bound("app.fast.toggle", "Fast mode on or off"),
       ...bound("app.agents.pane", "Show or hide the agents pane"),
+      ...bound("app.agents.tray", "Move through the tray's cards"),
       ...bound("app.agents.kill", "Stop every subagent and background task"),
       ...bound("app.clipboard.pasteImage", "Paste an image or text from the clipboard"),
       ...bound("app.editor.external", "Edit the draft in $EDITOR"),

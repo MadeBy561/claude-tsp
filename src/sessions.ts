@@ -6,7 +6,7 @@
  * reads only the start and the end of each file, so a project with hundreds
  * of megabytes of transcripts still lists at once.
  */
-import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { configDir } from "./paths.js";
 
@@ -21,10 +21,23 @@ export interface SessionRow {
   when: string;
   mtime: number;
   size: string;
+  /** The branch it was last on; empty outside a repository and on a detached head. */
   branch: string;
+  /** The model that answered last: the one Claude Code puts the session back on. */
+  model: string;
 }
 
 const EDGE = 96 * 1024;
+/** A session with pictures in it has lines of megabytes: the end is looked for this far back before giving up. */
+const EDGE_WIDEST = 6 * 1024 * 1024;
+const BLOCK = 8 * 1024 * 1024;
+
+/**
+ * What Claude Code keeps for itself in a transcript (each request as it was
+ * sent, the file backups): nothing here reads them, they are on no branch,
+ * and in a long session they are a good part of the file.
+ */
+const BOOKKEEPING = new Set(["api-request", "api-request-blob", "api-request-shape", "file-history-snapshot", "file-history-delta"]);
 
 function parseLines(text: string): Record<string, any>[] {
   const out: Record<string, any>[] = [];
@@ -39,9 +52,51 @@ function parseLines(text: string): Record<string, any>[] {
   return out;
 }
 
-/** Every entry of a transcript file. */
+/**
+ * The lines of a file, read a block at a time. A session of a few weeks is
+ * hundreds of megabytes and Node makes no string longer than about half a
+ * gigabyte, so the file is never held as one text.
+ */
+function* fileLines(path: string): Generator<string> {
+  const fd = openSync(path, "r");
+  try {
+    const block = Buffer.allocUnsafe(BLOCK);
+    // The start of a line that runs past the block's end.
+    let held: Buffer[] = [];
+    for (;;) {
+      const read = readSync(fd, block, 0, BLOCK, null);
+      if (read <= 0) break;
+      const bytes = block.subarray(0, read);
+      let from = 0;
+      for (let at = bytes.indexOf(10); at !== -1; at = bytes.indexOf(10, from)) {
+        if (held.length) {
+          yield Buffer.concat([...held, bytes.subarray(from, at)]).toString("utf8");
+          held = [];
+        } else yield bytes.toString("utf8", from, at);
+        from = at + 1;
+      }
+      // Copied: the block is written over by the next read.
+      if (from < read) held.push(Buffer.from(bytes.subarray(from)));
+    }
+    if (held.length) yield Buffer.concat(held).toString("utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Every entry of a transcript file that a conversation is drawn from, whatever the file's size. */
 export function readEntries(path: string): Record<string, any>[] {
-  return parseLines(readFileSync(path, "utf8"));
+  const out: Record<string, any>[] = [];
+  for (const line of fileLines(path)) {
+    if (!line.trim()) continue;
+    try {
+      const entry = JSON.parse(line) as Record<string, any>;
+      if (!BOOKKEEPING.has(entry.type)) out.push(entry);
+    } catch {
+      /* a line cut short by a crash */
+    }
+  }
+  return out;
 }
 
 /** The entries at the start and at the end of a file, without reading the middle. */
@@ -53,18 +108,29 @@ function readEdges(path: string, size: number): { head: Record<string, any>[]; t
   const fd = openSync(path, "r");
   try {
     const head = Buffer.alloc(EDGE);
-    const tail = Buffer.alloc(EDGE);
     readSync(fd, head, 0, EDGE, 0);
-    readSync(fd, tail, 0, EDGE, size - EDGE);
     const headText = head.toString("utf8");
-    const tailText = tail.toString("utf8");
-    return { head: parseLines(headText.slice(0, headText.lastIndexOf("\n"))), tail: parseLines(tailText.slice(tailText.indexOf("\n") + 1)) };
+    // The last lines may be one picture wider than the window: it widens until a message shows.
+    let tail: Record<string, any>[] = [];
+    for (let span = EDGE; ; span *= 8) {
+      const width = Math.min(span, EDGE_WIDEST, size);
+      const bytes = Buffer.alloc(width);
+      readSync(fd, bytes, 0, width, size - width);
+      const text = bytes.toString("utf8");
+      tail = parseLines(width === size ? text : text.slice(text.indexOf("\n") + 1));
+      if (width >= Math.min(EDGE_WIDEST, size) || tail.some(entry => entry.type === "user" || entry.type === "assistant")) break;
+    }
+    return { head: parseLines(headText.slice(0, headText.lastIndexOf("\n"))), tail };
   } finally {
     closeSync(fd);
   }
 }
 
-const flat = (text: string, max: number): string => text.replace(/\s+/g, " ").trim().slice(0, max);
+/** Text as one line, cut where it must be with a mark that says so. */
+function flat(text: string, max: number): string {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
+}
 
 function promptText(entry: Record<string, any>): string {
   if (entry.type !== "user" || entry.isMeta || entry.isSidechain || entry.isCompactSummary) return "";
@@ -91,7 +157,7 @@ export function relative(at: number): string {
   return `${Math.round(diff / 86_400_000)}d ago`;
 }
 
-function bytes(size: number): string {
+export function bytes(size: number): string {
   if (size < 1024) return `${size} B`;
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
   return `${(size / 1024 / 1024).toFixed(1)} MB`;
@@ -109,6 +175,7 @@ function describe(path: string, size: number, mtime: number): SessionRow | null 
   let name = "";
   let cwd = "";
   let branch = "";
+  let model = "";
   for (const entry of edges.head) {
     cwd ||= typeof entry.cwd === "string" ? entry.cwd : "";
     // A session is named for the first thing asked, not for a command typed before it.
@@ -123,7 +190,8 @@ function describe(path: string, size: number, mtime: number): SessionRow | null 
     if (entry.type === "custom-title" && entry.customTitle) name = String(entry.customTitle);
     else if (entry.type === "ai-title" && entry.aiTitle && !name) name = String(entry.aiTitle);
     else if (entry.type === "last-prompt" && entry.lastPrompt) lastPrompt = String(entry.lastPrompt);
-    if (typeof entry.gitBranch === "string" && entry.gitBranch) branch = entry.gitBranch;
+    if (typeof entry.gitBranch === "string" && entry.gitBranch) branch = entry.gitBranch === "HEAD" ? "" : entry.gitBranch;
+    if (entry.type === "assistant" && !entry.isSidechain && typeof entry.message?.model === "string" && entry.message.model !== "<synthetic>") model = entry.message.model;
     cwd ||= typeof entry.cwd === "string" ? entry.cwd : "";
     const text = promptText(entry) || answerText(entry);
     if (text) {
@@ -147,7 +215,7 @@ function describe(path: string, size: number, mtime: number): SessionRow | null 
   title ||= command;
   // A file with no prompt in it is bookkeeping, not a conversation to resume.
   if (!title && !recent.length) return null;
-  return { id: basename(path).replace(/\.jsonl$/, ""), path, title, name, cwd, preview: recent.at(-1)?.text.slice(0, 240) ?? "", previewMessages: recent, when: relative(mtime), mtime, size: bytes(size), branch };
+  return { id: basename(path).replace(/\.jsonl$/, ""), path, title, name, cwd, preview: recent.at(-1)?.text.slice(0, 240) ?? "", previewMessages: recent, when: relative(mtime), mtime, size: bytes(size), branch, model };
 }
 
 /** The most recent sessions of every project, this folder's first. */

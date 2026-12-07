@@ -45,3 +45,14 @@ test("an explicit Ask mode is passed on, so a restart keeps it over the settings
   assert.deepEqual(spawnArgs(launch, { permissionMode: "default" }).slice(-2), ["--permission-mode", "default"]);
   assert.ok(!spawnArgs(parseArgs([]), {}).includes("--permission-mode"));
 });
+
+test("the arguments that bring a session back keep the typed flags and name the stored conversation", async () => {
+  const { resumeArgs } = await import("../dist/args.js");
+  assert.deepEqual(resumeArgs([], null), []);
+  assert.deepEqual(resumeArgs([], "s1"), ["--resume", "s1"]);
+  // A first prompt, the conversation named at the start, the model and the effort are not said again.
+  assert.deepEqual(resumeArgs(["--model", "haiku", "--effort", "high", "--continue", "--name", "x", "fix the tests"], "s1"), ["--resume", "s1"]);
+  assert.deepEqual(resumeArgs(["--resume", "old", "--fork-session", "--add-dir", "/a", "/b", "--permission-mode", "plan"], "s2"), ["--add-dir", "/a", "/b", "--permission-mode", "plan", "--resume", "s2"]);
+  assert.deepEqual(resumeArgs(["--dangerously-skip-permissions"], "s1"), ["--dangerously-skip-permissions", "--resume", "s1"]);
+  assert.deepEqual(resumeArgs(["--allow-dangerously-skip-permissions", "--mcp-config", "m.json"], null), ["--mcp-config", "m.json", "--allow-dangerously-skip-permissions"]);
+});

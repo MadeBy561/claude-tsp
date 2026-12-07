@@ -96,7 +96,8 @@ export class Dials {
         return;
       }
       const uuid = randomUUID();
-      this.#app.conv.silence(uuid);
+      // The plugin answers with the level it set, which the toast below says.
+      this.#app.conv.silence(uuid, /^(?:pi-harness: )?(?:deepseek|glm) effort: /);
       this.#app.cc.user(`/${command.name} ${level}`, { uuid });
       this.#app.conv.effort = level;
       this.#app.toast(`Effort: ${level}`);

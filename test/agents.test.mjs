@@ -128,3 +128,15 @@ test("a focused agent has its way back, its neighbours and its own actions", () 
   assert.deepEqual(foot(settled).children.filter(node => node.kind === "button").map(node => node.props.key), ["copy", "full"]);
   assert.equal(byRole(settled, "claude.agents.body")[0].props.stick, undefined);
 });
+
+test("a step names its file from the project, and a narrow pane gives the model a line of its own", () => {
+  const worker = agent("a1", "read things", { agentStatus: "running", model: "Haiku", sub: { items: [tool("s1", "Read", { file_path: "/proj/src/deep/a.ts" }, { status: "running", startedAt: 5 })] } });
+  assert.equal(recentSteps(worker, 4, 10, "/proj")[0].target, "src/deep/a.ts");
+  assert.equal(recentSteps(worker, 4, 10)[0].target, "/proj/src/deep/a.ts");
+  const wide = agentsPane({ agents: [{ item: worker, depth: 0 }], focus: worker, transcript: [], layout: paneLayout(175), cwd: "/proj", now: 10 }, noop);
+  assert.equal(byRole(wide, "claude.agents.agent")[0].props.model, "Haiku");
+  assert.equal(byRole(wide, "claude.agents.model").length, 0);
+  const narrow = agentsPane({ agents: [{ item: worker, depth: 0 }], focus: worker, transcript: [], layout: paneLayout(55), cwd: "/proj", now: 10 }, noop);
+  assert.equal(byRole(narrow, "claude.agents.agent")[0].props.model, undefined);
+  assert.equal(byRole(narrow, "claude.agents.model")[0].props.spans[0].t, "Haiku");
+});

@@ -53,3 +53,68 @@ export function localEffort(): string {
   }
   return "max";
 }
+
+/** A step's reasoning as the toolkit's plugin kept it: Claude Code stores no thinking a plugin hands it. */
+export interface StoredReasoning {
+  /** When the step's reply was handed to Claude Code, ms. */
+  at: number;
+  text: string;
+}
+
+/**
+ * The reasoning kept for a session's steps, oldest first: the main
+ * conversation's, or with `agentId` one subagent's. The plugin writes a file a
+ * step under `<toolkit>/reasoning/<session>/`, named for the turn, the step
+ * and the agent.
+ */
+export function storedReasoning(sessionId: string, agentId = ""): StoredReasoning[] {
+  if (!/^[\w-]+$/.test(sessionId) || (agentId && !/^[\w-]+$/.test(agentId))) return [];
+  const dir = join(toolkit(), "reasoning", sessionId);
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  // `<turn uuid>-<step>.json` is the main conversation's, `<turn uuid>-<step>-<agent>.json` an agent's.
+  const mine = agentId ? (name: string): boolean => name.endsWith(`-${agentId}.json`) : (name: string): boolean => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-\d+\.json$/.test(name);
+  const out: StoredReasoning[] = [];
+  for (const name of names) {
+    if (!mine(name)) continue;
+    const stored = readJson(join(dir, name));
+    const at = Date.parse(String(stored?.at ?? ""));
+    if (stored && typeof stored.text === "string" && stored.text && Number.isFinite(at)) out.push({ at, text: stored.text });
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+
+/** How long before its reply is stored a step's reasoning may have been written. */
+const REASONING_LEAD = 3000;
+
+/**
+ * A stored conversation with its reasoning put back: each note becomes a
+ * thinking block at the head of the reply stored right after it. A note with
+ * no reply near it (its step was rewound away) is dropped.
+ */
+export function withReasoning(entries: Record<string, any>[], notes: readonly StoredReasoning[]): Record<string, any>[] {
+  if (!notes.length) return entries;
+  const replies: { index: number; at: number }[] = [];
+  entries.forEach((entry, index) => {
+    const at = entry.type === "assistant" && Array.isArray(entry.message?.content) ? Date.parse(String(entry.timestamp ?? "")) : Number.NaN;
+    if (Number.isFinite(at)) replies.push({ index, at });
+  });
+  replies.sort((a, b) => a.at - b.at);
+  const out = entries.slice();
+  let next = 0;
+  for (const note of notes) {
+    // The first reply stored from a quarter of a second before the note on: clocks of two processes.
+    while (next < replies.length && replies[next]!.at < note.at - 250) next += 1;
+    const reply = replies[next];
+    if (!reply || reply.at - note.at > REASONING_LEAD) continue;
+    next += 1;
+    const entry = out[reply.index]!;
+    if (entry.message.content.some((block: any) => block?.type === "thinking")) continue;
+    out[reply.index] = { ...entry, message: { ...entry.message, content: [{ type: "thinking", thinking: note.text }, ...entry.message.content] } };
+  }
+  return out;
+}

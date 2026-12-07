@@ -7,7 +7,7 @@ import { existsSync, rmSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { FileIndex } from "../files.js";
-import { branchSummaryMessage, liveBranch, sessionTree, type Item } from "../model.js";
+import { branchSummaryMessage, liveBranch, modelLabel, sessionTree, type Item } from "../model.js";
 import { sessionFile } from "../paths.js";
 import { chooseActions } from "../picker.js";
 import { listSessions, readEntries, type SessionRow } from "../sessions.js";
@@ -16,7 +16,7 @@ import type { PickerItem } from "../view/overlays.js";
 import type { Host } from "./host.js";
 
 /** What this needs of the app. */
-type Needs = Pick<Host, "conv" | "editor" | "session" | "cc" | "launch" | "cwd" | "files" | "modelValue" | "picker" | "attachments" | "lastError" | "start" | "restart" | "schedule" | "toast" | "interrupt" | "openPicker" | "openField" | "pickOne" | "askText" | "rewind">;
+type Needs = Pick<Host, "conv" | "editor" | "session" | "cc" | "launch" | "cwd" | "files" | "models" | "modelName" | "modelValue" | "picker" | "attachments" | "lastError" | "start" | "restart" | "schedule" | "toast" | "interrupt" | "openPicker" | "openField" | "pickOne" | "askText" | "rewind">;
 
 export class Sessions {
   readonly #app: Needs;
@@ -36,6 +36,12 @@ export class Sessions {
       facts: { when: row.when, size: row.size },
       ...(row.branch ? { badges: [{ text: row.branch }] } : {}),
     }));
+  }
+
+  /** A stored model id as the model chip would name it. */
+  #model(id: string): string {
+    const row = this.#app.models.find(entry => (entry.resolvedModel ?? entry.value) === id);
+    return row ? this.#app.modelName(row) : modelLabel(id);
   }
 
   pick(query = ""): void {
@@ -68,7 +74,7 @@ export class Sessions {
         { id: "resume", label: "Resume", keys: ["enter"], primary: true },
         { id: "fork", label: "Fork", keys: ["ctrl", "f"] },
         { id: "delete", label: "Delete", keys: ["ctrl", "d"], danger: true },
-        { id: "scope", label: "All projects", keys: ["ctrl", "a"] },
+        { id: "scope", label: "All projects", short: "All", keys: ["ctrl", "a"] },
         { id: "close", label: "Close", keys: ["esc"], end: true },
       ],
       empty: "No sessions yet",
@@ -77,7 +83,7 @@ export class Sessions {
         if (!row) return [];
         return [
           h("text", { key: "title", role: "omp.picker.title", text: row.name || row.title || "(empty session)" }),
-          h("text", { key: "meta", spans: [s(`${row.size} · ${row.when}${row.branch ? ` · ${row.branch}` : ""}`, "muted")] }),
+          h("text", { key: "meta", spans: [s([row.size, row.when, row.branch, this.#model(row.model)].filter(Boolean).join(" · "), "muted")] }),
           h("text", { key: "cwd", truncate: "middle", spans: [s(showPath(row.cwd, ""), "mono dim")] }),
           h("md", { key: "recent", text: row.previewMessages.map(message => `**${message.role === "user" ? "You" : "Claude"}** ${message.text}`).join("\n\n") }),
         ];
@@ -130,7 +136,8 @@ export class Sessions {
       this.#app.files = new FileIndex(row.cwd);
       this.#app.toast(`Working in ${showPath(row.cwd, "")}`);
     }
-    await this.#app.restart({ resume: row.id, fork }, row.path);
+    // No model is named: Claude Code puts the session back on the one it was using, not on this one's.
+    await this.#app.restart({ resume: row.id, fork, model: null }, row.path);
     if (fork) this.#app.toast("Forked into a new session");
   }
 
@@ -225,7 +232,7 @@ export class Sessions {
     }
     const byId = new Map(entries.map(item => [item.id, item]));
     this.#app.openPicker({
-      props: { title: "Fork from a message", icon: "fork", noun: "messages", size: "lg", layout: "timeline", preview: "side", placeholder: "Search your messages…" },
+      props: { title: "Fork from a message", icon: "branch", noun: "messages", size: "lg", layout: "timeline", preview: "side", placeholder: "Search your messages…" },
       items: entries.map(item => ({ id: item.id, label: firstLine(item.text, 110) || "(image)", node: "user" as const, facts: { when: clock(item.at, this.#app.session.caps.hour12) } })),
       selected: entries.at(-1)?.id ?? null,
       actions: chooseActions("Fork here"),
@@ -288,7 +295,7 @@ export class Sessions {
       searchable: true,
       actions: [
         { id: "go", label: "Go here", keys: ["enter"], primary: true },
-        { id: "summarize", label: "Go here, summarizing what is left", keys: ["ctrl", "s"] },
+        { id: "summarize", label: "Go here, summarizing what is left", short: "Summarize the rest", keys: ["ctrl", "s"] },
         { id: "close", label: "Close", keys: ["esc"], end: true },
       ],
       preview: uuid => (uuid && byId.get(uuid) ? [h("md", { key: "text", text: byId.get(uuid)!.text.slice(0, 20_000) })] : []),

@@ -180,7 +180,7 @@ export interface Host {
   /** Runs the configured status-line command, and has its first line drawn among the composer's facts. */
   runStatusLine(): void;
   /** Ends the session and closes the surface. */
-  quit(): Promise<void>;
+  quit(by?: "user" | "end"): Promise<void>;
   /** Redraws soon; many changes in one tick make one frame. */
   schedule(): void;
   /** The account in a few words: the plan or the provider, and the organization. */

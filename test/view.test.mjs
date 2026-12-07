@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { Conversation } from "../dist/model.js";
 import { TextEditor } from "../dist/editor.js";
 import { dock, MODES } from "../dist/view/dock.js";
-import { approvalPanel, questionPanel, sheet } from "../dist/view/overlays.js";
+import { approvalPanel, questionPanel, sheet, toastNodes } from "../dist/view/overlays.js";
 import { toolNode, agentNode, toolTitle, diffHunks } from "../dist/view/tools.js";
 import { TranscriptView, greeting, welcome } from "../dist/view/transcript.js";
 import { flareCss, paneCss, stylesheet } from "../dist/theme.js";
@@ -50,7 +50,8 @@ test("a subagent card carries its model, numbers and a stop button while it runs
   const node = agentNode(item({ kind: "agent", agentType: "Explore", agentStatus: "running", taskId: "k1", model: "Haiku", activity: "Running ls", stats: { tools: 2, tokens: 900 }, args: { description: "look", prompt: "look around" } }), ctx());
   assert.equal(node.props.name, "Explore");
   assert.equal(node.props.model, "Haiku");
-  assert.deepEqual(node.props.tool, { name: "Running ls" });
+  // The row already shows that a step is under way: the step is named without "Running".
+  assert.deepEqual(node.props.tool, { name: "ls" });
   assert.ok(find(node, entry => entry.props.key === "stop"));
 });
 
@@ -76,8 +77,27 @@ test("the dock shows the permission mode, the queue and the plan's limits", () =
 test("the approval and question panels list their choices, and a sheet keeps its buttons in the footer", () => {
   const approval = approvalPanel({ title: "Run this command?", details: [], preview: [], choices: [{ id: "yes", label: "Yes", deny: false }, { id: "no", label: "No", deny: true }], selected: "yes", expanded: false }, { take() {}, approve() {}, deny() {}, expand() {} });
   assert.equal(find(approval, entry => entry.props.role === "omp.approval.choices").children.length, 2);
+  // On a phone an answer longer than its row, which Tern would cut, is written out in full under the list.
+  const saving = "Yes, and don't ask again for Bash(python3 src/calc.py) in this project (just you)";
+  const choices = [{ id: "yes", label: "Yes", deny: false }, { id: "s0", label: saving, deny: false }, { id: "tell", label: "No, and tell Claude what to do instead, at some length", deny: true }];
+  const base = { title: "Run this command?", details: [], preview: [], choices, selected: "yes", expanded: false };
+  const whole = panel => find(panel, entry => entry.props.role === "claude.approval.whole");
+  assert.equal(whole(approvalPanel(base, { take() {}, approve() {}, deny() {}, expand() {} })), undefined);
+  const phone = whole(approvalPanel({ ...base, room: 41 }, { take() {}, approve() {}, deny() {}, expand() {} }));
+  assert.equal(phone.children.length, 1);
+  assert.equal(phone.children[0].props.spans.map(span => span.t).join(""), `2  ${saving}`);
   const question = questionPanel({ index: 0, total: 2, header: "Color", question: "Which?", multi: true, options: [{ id: "o0", label: "Red", checked: true }, { id: "other", label: "Other…", checked: false }], selected: "o0", other: null, answered: 0 }, { take() {}, next() {}, back() {}, cancel() {}, edit() {}, undo() {} });
-  assert.equal(find(question, entry => entry.props.key === "o0").props.icon, "check-square");
+  // A question's options carry the roles Tern draws marks for: a square one when several can be taken, with a
+  // check once taken; the option a model recommends says so at the row's end, not in its name.
+  assert.equal(find(question, entry => entry.props.key === "choices").props.role, "omp.ask.options");
+  assert.equal(find(question, entry => entry.props.key === "o0").props.role, "omp.ask.check");
+  assert.equal(find(question, entry => entry.props.key === "o0").props.icon, "check");
+  assert.equal(find(question, entry => entry.props.key === "o0").props.tone, "accent");
+  assert.equal(find(question, entry => entry.props.key === "other").props.role, "omp.ask.other.check");
+  assert.equal(find(question, entry => entry.props.key === "other").props.icon, undefined);
+  const single = questionPanel({ index: 0, total: 1, header: "", question: "Which?", multi: false, options: [{ id: "o0", label: "pytest (Recommended)", detail: "The usual one", checked: false }], selected: "o0", other: null, answered: 0 }, { take() {}, next() {}, back() {}, cancel() {}, edit() {}, undo() {} });
+  const first = find(single, entry => entry.props.key === "o0").props;
+  assert.deepEqual([first.role, first.icon, first.tone, first.label.map(span => span.t).join(""), first.value[0].t], ["omp.ask.option", undefined, undefined, "1  pytest", "Recommended"]);
   assert.equal(find(question, entry => entry.props.key === "next").props.text, "Next");
   const node = sheet("agent", "Head", "lg", [], () => undefined);
   assert.ok(node.slots?.foot || node.props.foot || find(node, entry => entry.props.key === "close"));
@@ -132,4 +152,87 @@ test("the stylesheet sets Claude's accent only when asked, and holds nothing Ter
   assert.equal(mark.props.role, "claude.spark.think");
   for (const ray of mark.children) assert.ok(sheet.includes(`[data-role="${ray.props.role}"] {`), ray.props.role);
   for (const state of ["think", "work", "wait", "flare", "warn"]) assert.ok(sheet.includes(`[data-role="claude.spark.${state}"]`), state);
+});
+
+test("small things said right: an edit's figures, a run's time, an agent's name, a phone's bar", () => {
+  // An edit that only adds shows no `−0`.
+  const added = toolNode(item({ name: "Edit", args: { file_path: "/proj/a.ts", old_string: "a", new_string: "a\nb\nc" }, details: { structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 3, lines: [" a", "+b", "+c"] }] } }), ctx());
+  assert.deepEqual(added.props.meta, ["+2"]);
+  const both = toolNode(item({ name: "Edit", args: { file_path: "/proj/a.ts", old_string: "a", new_string: "b" }, details: { structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-a", "+b"] }] } }), ctx());
+  assert.deepEqual(both.props.meta, ["+1 −1"]);
+
+  // A finished run's time reads as a duration (`61ms`), and a run with none on record shows none.
+  const foot = node => find(node, entry => entry.props.role === "omp.run.foot");
+  const ran = toolNode(item({ name: "Bash", args: { command: "ls" }, output: "a", durationMs: 61 }), ctx());
+  assert.equal(find(foot(ran), entry => entry.props.role === "omp.run.time").props.text, "61ms");
+  const restored = toolNode(item({ name: "Bash", args: { command: "ls" }, output: "a" }), ctx());
+  assert.equal(find(foot(restored), entry => entry.props.role === "omp.run.time"), undefined);
+  const running = toolNode(item({ name: "Bash", args: { command: "sleep 9" }, status: "running", startedAt: Date.now() - 2000 }), ctx());
+  assert.equal(find(foot(running), entry => entry.props.role === "omp.run.time").kind, "elapsed");
+
+  // A subagent with no name of its own is an "Agent"; one with a type or a name goes by it.
+  const agent = fields => agentNode(item({ kind: "agent", agentStatus: "done", args: { description: "count" }, ...fields }), ctx());
+  assert.equal(agent({}).props.name, "Agent");
+  assert.equal(agent({ agentType: "general-purpose" }).props.name, "Agent");
+  assert.equal(agent({ agentType: "Explore" }).props.name, "Explore");
+  assert.equal(agent({ agentType: "Explore", args: { description: "count", name: "scout" } }).props.name, "scout");
+  // On a phone the model's name gives way to the task.
+  assert.equal(agent({ model: "Haiku" }).props.model, "Haiku");
+  assert.equal(agentNode(item({ kind: "agent", agentStatus: "done", model: "Haiku", args: { description: "count" } }), { ...ctx(), narrow: true }).props.model, undefined);
+
+  // A phone's bar: a short hint while Claude works, and no status line cut to a few letters.
+  const conv = new Conversation();
+  conv.busy = true;
+  conv.statuses.set("pi-harness", "cache 50% step");
+  const state = { editor: new TextEditor(), attachments: [], vimMode: "", drawn: null, modelName: "Opus 5.5", modelIcon: "provider:anthropic", effort: "high", reasoning: true, blocked: false, starting: false, activity: "", showTasks: true, stashed: false, tray: false, narrow: false, blob: () => undefined };
+  const actions = new Proxy({}, { get: () => () => undefined });
+  const wide = dock(conv, state, actions);
+  const phone = dock(conv, { ...state, narrow: true }, actions);
+  const hint = node => find(node, entry => entry.kind === "editor").props.placeholder;
+  assert.match(hint(wide), /Alt\+Enter/);
+  assert.equal(hint(phone), "Message Claude while it works");
+  assert.ok(find(wide, entry => entry.props.role === "claude.status.plugin"));
+  assert.equal(find(phone, entry => entry.props.role === "claude.status.plugin"), undefined);
+  // While Claude works there, the task in hand keeps to a few words so that what Claude is doing is not cut to "T…".
+  conv.todos = [{ id: "p", name: "", items: [{ id: "1", text: "Refactor the calculator module", status: "active" }] }];
+  const hud = (node, more) => find(dock(conv, { ...state, ...more }, actions), entry => entry.props.role === "omp.hud.todo").props.max;
+  assert.deepEqual(hud(null, { narrow: true }), { w: "15ch" });
+  const thought = more => find(dock(conv, { ...state, ...more }, actions), entry => entry.props.key === "thinking");
+  conv.thinkingTokens = 1200;
+  assert.equal(thought({ narrow: true }), undefined);
+  assert.ok(thought({}));
+  assert.equal(hud(null, {}), undefined);
+  conv.busy = false;
+  assert.equal(hud(null, { narrow: true }), undefined);
+  conv.busy = true;
+  conv.todos = [];
+  assert.ok(thought({ narrow: true }));
+  // The model chip gives its chevron's room to the name there.
+  const chevron = node => find(find(node, entry => entry.props.role === "omp.composer.model"), entry => entry.kind === "icon" && entry.props.name === "chev");
+  assert.ok(chevron(wide));
+  assert.equal(chevron(phone), undefined);
+});
+
+test("a toast wears the mark of what it says", () => {
+  // Tern knows a failure, a notice and, for any other tone, a success with a check: a warning must not wear the check.
+  const tone = given => toastNodes([{ id: 1, text: "x", ...(given ? { tone: given } : {}) }])[0].props.tone;
+  assert.equal(tone("error"), "error");
+  assert.equal(tone("warning"), "info");
+  assert.equal(tone("success"), "success");
+  assert.equal(tone("info"), undefined);
+  assert.equal(tone(undefined), undefined);
+});
+
+test("a report's preview line is plain words", async () => {
+  const { unmarked } = await import("../dist/view/h.js");
+  assert.equal(unmarked("**10** Command: `wc -l src/calc.py` → `10`"), "10 Command: wc -l src/calc.py → 10");
+  assert.equal(unmarked("## Result\n- one\n2. two\n> three"), "Result\none\ntwo\nthree");
+  assert.equal(unmarked("See [the docs](https://example.com) for `__init__` and *args, a_b_c"), "See the docs for __init__ and *args, a_b_c");
+});
+
+test("a plan that could not be handed over does not read as refused", () => {
+  const meta = more => toolNode(item({ name: "ExitPlanMode", args: { plan: "# Plan\n- step" }, ...more }), ctx()).props.meta;
+  assert.deepEqual(meta({ status: "done" }), ["approved"]);
+  assert.deepEqual(meta({ status: "error", isError: true, output: "The user doesn't want to proceed with this tool use." }), ["not approved"]);
+  assert.deepEqual(meta({ status: "error", isError: true, output: "<tool_use_error>Error: No such tool available: ExitPlanMode. ExitPlanMode is disabled for this session, in subagents as well as here.</tool_use_error>" }), ["cannot be handed over in this session"]);
 });

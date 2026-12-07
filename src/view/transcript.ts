@@ -359,7 +359,7 @@ interface Block {
 function blocks(conv: Conversation, ctx: ViewCtx): Block[] {
   const out: Block[] = [];
   const items = conv.items;
-  for (let at = 0; at < items.length; ) {
+  for (let at = conv.drawnStart(); at < items.length; ) {
     const item = items[at]!;
     let run = [item];
     if (isProse(item)) {
@@ -396,6 +396,16 @@ function blocks(conv: Conversation, ctx: ViewCtx): Block[] {
     at += run.length;
   }
   return out;
+}
+
+/** The head of a long conversation opened on its end: how much came before, and the way to it. */
+function earlierNode(count: number, ctx: ViewCtx): Node {
+  return h("row", { key: "earlier", role: "claude.earlier", gap: "sm", align: "center", wrap: true }, [
+    h("icon", { key: "0", name: "history" }),
+    h("text", { key: "1", wrap: "word", grow: 1, shrink: 1, spans: [s(`${count.toLocaleString("en-US")} earlier ${count === 1 ? "message or step is" : "messages and steps are"} not drawn`, "muted")] }),
+    h("button", { key: "2", role: "claude.earlier.more", text: "Show earlier", variant: "quiet", title: "Draw the stretch before this one", onClick: () => ctx.on.showEarlier(false) }),
+    h("button", { key: "3", role: "claude.earlier.all", text: "Show all", variant: "quiet", title: "Draw the whole conversation", onClick: () => ctx.on.showEarlier(true) }),
+  ]);
 }
 
 function blockOf(item: Item, ctx: ViewCtx): Node | null {
@@ -438,6 +448,8 @@ export class TranscriptView {
     const rev = `${ctx.foldRev}:${ctx.compactTools}`;
     const seen = new Set<string>();
     const out: Node[] = [];
+    const undrawn = conv.drawnStart();
+    if (undrawn > 0) out.push(earlierNode(undrawn, ctx));
     for (const block of blocks(conv, ctx)) {
       const id = block.items[0]!.id;
       seen.add(id);

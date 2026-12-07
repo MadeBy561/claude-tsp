@@ -60,10 +60,14 @@ export async function main(args: string[]): Promise<number> {
   if (inTern()) {
     // Tern's own pane: open the surface and draw at once, and let the `hello`
     // reply catch up, instead of holding the first frame for a round trip.
+    // The handshake goes first, though nothing waits for it: it puts the terminal in raw mode, and Tern answers
+    // an opened surface within milliseconds (its width, its checkout). In a terminal still echoing, those
+    // answers were printed into the pane as text.
     const session = new Session(process.stdin, process.stdout, options);
+    const answered = session.handshake();
     app = start(session);
     app.render();
-    if (!(await session.handshake())) {
+    if (!(await answered)) {
       // Not a surface after all: what the first frame told the terminal is taken back.
       app.release();
       return runStock(args);

@@ -1,5 +1,212 @@
 # Changelog
 
+## [1.4.3] - 2026-12-07
+
+Three rounds of work in one release: fixes for long sessions and for the
+moments Tern or Claude Code stops, what Tern 0.9.40 and 0.9.41 brought, and
+a tray for subagents. Tested with Claude Code 2.1.337.
+
+### Added
+
+- **A tray for what runs behind the conversation.** Tern 0.9.40 draws a row
+  of live cards joined to the composer's top; the surface now fills it. Each
+  subagent and background command under way has a card: its name, what it is
+  doing now, its model, how much it has read and its clock. Everything that
+  finished is one card. A click looks closer: an agent's task and its last
+  calls, a command's last lines of output, the finished agents by name with
+  how each ended; from there **Open** shows the agent's conversation in the
+  agents pane and **Stop** ends it. Alt+Shift+A moves through the cards by
+  keyboard (Tern's own two ↑ would call back your last message here).
+  **Tape** lays the work out over time, a lane for
+  each agent and command with every call as a span; Enter opens the lane's
+  agent, a file's span opens the file. At rest the tray folds to one mark
+  over the composer. The finished card counts what ended since claude-tsp
+  was opened: the agents of a resumed session's past stay in the agents
+  pane, where a session of weeks would otherwise open on "421 finished". On a phone Tern shows it as a chip, which opens the
+  agents pane.
+- The tray follows Tern's **Agents tray** setting as it is switched, with no
+  restart. With it off, or on an older Tern, the chip and the pill stand as
+  before.
+- **A session comes back when Tern restarts.** Tern now runs again, in the
+  tab it was in, whatever program told it how (the Program Resume Protocol,
+  OSC 7577; until now it did this for omp alone). The surface tells it: the
+  command you started it with, on this conversation once it is stored, in the
+  folder the session works in. `/exit` and Ctrl+C twice take the record back,
+  so a session you ended stays ended; a tab you closed is forgotten by Tern
+  itself. The token Tern gives for this is kept from everything the session
+  starts (Claude Code, its commands, your `!` shell), as the protocol asks.
+
+### Changed
+
+- **The composer's agents chip counts only what is working.** It read
+  "2 agents" while two worked and "7 agents" at rest, for every agent the
+  session ever ran: the same chip, two meanings, and a number that grew all
+  day. It now reads "2 working" while they work and is only a door, "Agents",
+  at rest; how many ran is in its tooltip and in the pane. (The chip shows
+  where Tern draws no tray.)
+- A command that a subagent is inside is no longer listed as background work
+  of its own: it is that agent's, and its card says so. Nor is a command the
+  conversation itself is waiting on, until Ctrl+B sends it to the background.
+- **A question's options are drawn as options**, in Tern 0.9.40's own roles
+  for a list of them, as omp's new question dialog is. Each has a mark to its
+  left, round when one answer is asked for and square when several are,
+  filled in Claude's clay once taken; its description runs under it on lines
+  of its own, whole, where it used to be cut to what one row holds (on a
+  phone, a few words); an option the model recommends says so in a mark at
+  the row's end. Before, a question that takes several answers showed no
+  checkboxes at all (they were named by icons Tern does not have): only the
+  colour of an option's name said it was taken. On a phone the question and
+  its counter ("1 of 2") no longer squeeze each other, and the line naming
+  keys is left out.
+- **A fresh screen opens with Claude's own light.** Since 0.9.40 Tern plays
+  omp's intro on any chat's empty screen, at the start and after `/clear`:
+  omp's mark in glyphs, crossing the whole pane, over Clawd. On this surface
+  that one is put out, and Claude's spark goes out from Clawd instead: twelve
+  rays in the theme's colour, once, a second long, kept inside the card on a
+  phone. Nothing moves with reduced motion.
+
+### Fixed
+
+- **A turn no longer stops when Tern stops listening.** When Tern stopped
+  reading a pane (a phone or a laptop asleep with the tab open, a daemon held
+  up), the surface waited on it and Claude Code waited on the surface: a
+  command already decided did not run until Tern read again, in one session
+  six hours later. The surface no longer waits on the terminal. Claude Code
+  works on, nothing is drawn meanwhile, and the screen catches up in one
+  frame when Tern is back.
+- **Claude Code that crashes is started again in its session.** Claude
+  Code does go down now and then in a long session (its runtime crashes while
+  collecting garbage). The surface printed the runtime's whole page and
+  offered `/new`, which left the conversation. Claude Code is now started
+  again in the session it was in, on the same model, mode and effort, and one
+  line says so, with what went down with it (the turn under way, agents and
+  commands in the background) and the address of the runtime's report. One
+  that goes down again within two minutes is left down, with the reason; what
+  is sent then starts it once more and goes to it when it is ready.
+- **A long session opens again.** A stored session past half a gigabyte
+  did not come back on `/resume`: "Could not read the session", and an empty
+  conversation. The file was read as one text, which Node refuses at that
+  size, and one of a few hundred megabytes took a gigabyte of memory on the
+  way. A session is now read a block at a time, whatever its size, and the
+  lines Claude Code keeps for itself in it (each request as sent, the file
+  backups) are skipped. A session of 1 GB opens in about three seconds.
+- **A long session opens on its end.** Resuming drew the whole
+  conversation at once: 36 MB in one frame for a session of 5,900 steps,
+  with every picture in it. A conversation of more than 900 messages and
+  steps now draws its last 600, under a line that says how many came before,
+  with **Show earlier** (the stretch before, the reading place kept) and
+  **Show all**. `/outline` and the rewind page draw what they jump to.
+- **Resuming from `/resume` keeps the session's own model.** The session
+  came back on the model of the conversation that was open, not on its own.
+  The model chip names it too: started with `--resume` or `--continue`, a
+  session read the default's name while its own model answered, and Claude's
+  own row could read `Fable` for `Fable 5.2`.
+- **Opening a session of 100 MB or more says so** ("Opening a session of
+  519 MB…") for the seconds the reading takes, where the screen stood still.
+- The resume picker's preview names the model a session comes back on, shows
+  no `HEAD` badge for a folder that is not a repository, and marks a title or
+  a message it cut with `…`.
+- **claude-pi: a resumed conversation shows its thinking again**, in the main
+  conversation and in a subagent's. Claude Code stores no reasoning that a
+  plugin hands it; the toolkit's plugin keeps each step's in a file of its
+  own, and the surface now puts them back where they were.
+- The resume picker names and previews a session whose last lines are
+  pictures (the end of the file was read too narrowly to find a message).
+- A command's time read `61ms` in its pane and `0.0s` in its foot. Both now
+  read the same, and a run read back from a saved session shows no time
+  rather than a zero.
+- An edit that removes nothing no longer shows `−0`.
+- The working line said "Running agent: Running …"; a subagent without a
+  name was called "agent" (it is an "Agent", or goes by its type); a
+  background count ran into its timer ("background8.9s").
+- The agents pane named files from the root of the disk; it names them from
+  the project, as the transcript does.
+- On a phone the composer's hint wrapped onto a second line and offered
+  Alt+Enter, and a status line was cut to a few letters ("cach…"). The hint
+  is short there and the status line is left out.
+- In a narrow column (a phone, or an unfolded one with the agents pane
+  beside the conversation) a subagent's model name squeezed its task to two
+  letters. The task stays; in the pane the model has a line of its own.
+- **What you send while Claude Code is still starting is no longer
+  refused.** Enter in the first second or two answered "still starting" and
+  left the draft where it was. It is now held and sent the moment the start
+  is over, a command or a message alike.
+- **On a phone, the approval answer that saves a rule is in sight whole.**
+  "Yes, and don't ask again for … in this project" was cut after a few words
+  of the rule, and where it would be saved was never shown: a row is one
+  line. An answer too long for its row is now written out in full under the
+  answers. On the plan's approval, "No, keep planning: tell Claude what to
+  change" is the answer and its note, so a phone's row holds the answer.
+- **On a phone, every button of a picker can be reached.** A picker's footer
+  is one line that neither wraps nor scrolls: in `/permissions` the main
+  button was cut at the screen's edge, and in `/plugin` three buttons were
+  past it. On a phone the footer's buttons carry short names ("Copy", "Mode",
+  "On / off"), and `/plugin` shows the ones of the tab in view (Uninstall and
+  On / off under Yours; Install, Add source and Update under Marketplace).
+- On a narrow phone the effort gauge in the model chip was crushed onto the
+  model's name when the bar ran out of room (a mode with a long name, such as
+  Accept edits). The gauge keeps its size, and the chip drops its chevron
+  there so more of the name shows.
+- On a phone, with a task list, the task in hand took half the working row
+  and left "T…" of what Claude is doing. While Claude works the task keeps to
+  a few words there, and the count of thought is left out beside it.
+- `/hooks` listed each hook as a line of raw JSON: Claude Code names what a
+  hook runs differently in its listing now. A row says what the hook runs,
+  on which event and matcher, under which condition, and whose it is (the
+  plugin by name, or the settings file).
+- A warning ("Unknown level", "Nothing to copy") came up with the green check
+  of a success: Tern draws a check for any tone it does not know. A warning
+  now wears the mark of a notice, and only a failure the warning mark.
+- A finished agent's tile showed the first line of its report with the
+  Markdown marks in it (asterisks around a bold word, backticks around a
+  command): it shows the words.
+- claude-pi: setting the local model's effort from the surface (Alt+E, the
+  dialog, `/effort`) left a line in the conversation each time, "pi-harness:
+  deepseek effort: high", beside the toast that says the same. The line is
+  not drawn.
+- claude-pi: the toolkit's tool list has no `ExitPlanMode`, so a plan cannot
+  be handed over for approval there, and the Plan card read "not approved"
+  as if it had been refused. It reads "cannot be handed over in this
+  session".
+- **Under Tern 0.9.40 the answers of an approval and of a question lost
+  their notes.** Each answer's note was cut to an ellipsis ("No …"), the rows
+  were only as wide as their labels, and Approve, Submit and the rewind bar's
+  "Rewind here" had lost their fill: Tern now lays such a list out at its
+  content's width and draws a chat's buttons by tone. The answers run the
+  panel's width again with their notes beside them, and the button a panel is
+  for is in the accent, the one that refuses in red. A plugin's main button
+  has its accent back the same way.
+- **The command menu (`/`) keeps to its frame.** For the same reason it was as
+  wide as its longest description, which with a skill installed is well past
+  the screen: the selected row's highlight ran out of the menu, and the value
+  at the end of a row (the model in use, the effort, the mode) was out of
+  sight. The list keeps to the menu, and a long description ends in an
+  ellipsis.
+- **Under Tern 0.9.41, two lines of protocol text were printed into the
+  pane** when a session started, and stood there once it ended. Tern now
+  answers an opened surface at once (its width, its checkout), and the
+  terminal was still echoing what it received. The terminal is put in raw
+  mode before the first frame goes out.
+- Four marks that never drew, because Tern has no icon by the name they were
+  given: `/fork` in the command menu and its picker, the mark of a draft set
+  aside with Ctrl+S, the goal's mark in the status bar, and the button that
+  opens a plugin's pane. A test now holds every icon name against Tern's set.
+- In the agents pane's overview, a tile with a long head ran past the pane's
+  edge, and tiles were of unequal width.
+- Clawd, the sun and the composer's glow showed through Tern's frosted
+  dialogs as orange blurs. They are put out while a picker, a sheet, the
+  settings or a dialog is open, and come back as they were when it closes.
+- A finished agent's line in the tray shows its report's first line as
+  words, without the Markdown marks (as its tile does).
+
+### For those who test
+
+- `CLAUDE_PI_BIN=/path/to/claude claude-pi-tsp` runs the claude-pi toolkit on
+  another Claude Code (a newer one, before it is installed).
+- `VERIFY_ENV="CLAUDE_TSP_BIN=/path/to/claude" tools/verify.sh` runs the
+  end-to-end checks on another Claude Code or in another config folder. The
+  run also removes the reasoning folders its claude-pi sessions leave behind.
+
 ## [1.4.0] - 2026-12-01
 
 Nothing you see or do changes in this release: the source was reorganised.

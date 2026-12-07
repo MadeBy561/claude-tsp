@@ -118,6 +118,7 @@ export class Rewind {
   #reveal(): void {
     const rewind = this.state;
     if (!rewind) return;
+    this.#app.conv.showItem(rewind.entries[rewind.at]!.id);
     this.#app.render();
     this.page?.reveal(`main.${rewind.entries[rewind.at]!.id}`, "nearest");
   }

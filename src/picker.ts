@@ -201,7 +201,12 @@ export class Picker {
     return { type: "handled" };
   }
 
-  view(): PickerView {
+  /**
+   * What the picker shows now. On a phone (`narrow`) the footer's buttons are
+   * the short ones and only those of the tab in view: Tern lays them out on
+   * one line, and what does not fit cannot be reached.
+   */
+  view(narrow = false): PickerView {
     const tabs = this.options.tabs?.map(tab => ({ id: tab.id, label: tab.label, count: this.items.filter(tab.test).length }));
     const scopes = this.options.scopes?.map(scope => ({ id: scope.id, label: scope.label, ...(scope.icon ? { icon: scope.icon } : {}), ...(scope.group ? { group: scope.group } : {}), count: this.items.filter(scope.test).length }));
     return {
@@ -216,7 +221,7 @@ export class Picker {
       ...(this.options.current ? { current: this.options.current } : {}),
       ...(tabs ? { tabs, tab: this.tab } : {}),
       ...(scopes ? { scopes, scope: this.scope } : {}),
-      actions: this.options.actions,
+      actions: this.options.actions.flatMap(({ short, tab, ...action }) => (narrow && tab && tab !== this.tab ? [] : [{ ...action, label: narrow && short ? short : action.label }])),
       confirm: this.confirm,
       state: this.state,
       message: this.message,

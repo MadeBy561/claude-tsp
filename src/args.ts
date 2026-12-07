@@ -143,3 +143,18 @@ export function spawnArgs(launch: Launch, state: SpawnState): string[] {
   if (state.name) out.push("--name", state.name);
   return out;
 }
+
+/**
+ * The arguments that start the same session again later (a terminal that
+ * restarts runs them): the flags as they were typed, on `session` once it is
+ * stored. What named a conversation or a first prompt is dropped, and so are
+ * the model and the effort, which a resumed session keeps for itself.
+ */
+export function resumeArgs(typed: readonly string[], session: string | null): string[] {
+  const launch = parseArgs(typed);
+  const mode =
+    launch.permissionMode === "bypassPermissions"
+      ? ["--dangerously-skip-permissions"]
+      : [...(launch.allowBypass ? ["--allow-dangerously-skip-permissions"] : []), ...(launch.permissionMode ? ["--permission-mode", launch.permissionMode] : [])];
+  return [...launch.base, ...mode, ...(session ? ["--resume", session] : [])];
+}

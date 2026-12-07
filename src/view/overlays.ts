@@ -80,6 +80,10 @@ export interface PickerItem {
 export interface PickerAction {
   id: string;
   label: string;
+  /** The label on a phone, where the footer is one line that neither wraps nor scrolls. */
+  short?: string;
+  /** The one tab the action is about: on a phone it shows only there. */
+  tab?: string;
   keys?: string[];
   primary?: boolean;
   danger?: boolean;
@@ -163,7 +167,8 @@ export function pickerNode(view: PickerView, on: PickerHandlers): Node {
 }
 
 function actionButton(label: string, id: string, keys: string[], onClick: () => void, variant?: "primary" | "danger", title?: string): Node {
-  return h("button", { key: id, role: "omp.btn", text: label, keys, size: "md", ...(variant ? { variant } : {}), title: title ?? `${label}  ${keys.join("+")}`, onClick });
+  // Tern draws a chat's buttons by tone: the one the panel is for in the accent, the one that refuses in red.
+  return h("button", { key: id, role: "omp.btn", text: label, keys, size: "md", ...(variant ? { variant, tone: variant === "primary" ? "accent" : "error" } : {}), title: title ?? `${label}  ${keys.join("+")}`, onClick });
 }
 
 export interface ApprovalView {
@@ -182,6 +187,26 @@ export interface ApprovalView {
   expandable?: boolean;
   /** Milliseconds left before the request times out, when it has a timeout. */
   remaining?: number;
+  /** On a phone, about how many letters an answer's row holds. */
+  room?: number;
+}
+
+/**
+ * The answers too long for their row, written out in full under the list. A
+ * row is one line and Tern cuts what does not fit: on a phone that is most of
+ * the rule a "don't ask again" would save, and where it would be saved. `room`
+ * is about how many letters a row holds; without it (a wide pane) nothing is
+ * written out. A refusal is short by its wording and stays as it is.
+ */
+function writtenOut(choices: ApprovalView["choices"], room: number | undefined): Node | null {
+  if (room === undefined) return null;
+  const cut = choices.map((choice, index) => ({ choice, index })).filter(({ choice }) => !choice.deny && choice.label.length > room);
+  if (!cut.length) return null;
+  return h(
+    "col",
+    { key: "whole", role: "claude.approval.whole", gap: "xs", max: { h: "12lines" }, scroll: "y" },
+    cut.map(({ choice, index }) => h("text", { key: choice.id, wrap: "word", spans: [s(`${index + 1}  `, "dim mono"), s(choice.label, "muted")] })),
+  );
 }
 
 /** The approval panel above the composer: what is asked, the choices, Approve and Deny. */
@@ -214,6 +239,7 @@ export function approvalPanel(view: ApprovalView, on: { take(id: string): void; 
       },
       view.choices.map((choice, index) => h("item", { key: choice.id, role: "omp.approval.choice", label: [s(`${index + 1}  `, "dim mono"), s(choice.label)], ...(choice.detail ? { detail: [s(choice.detail, "muted")] } : {}), tone: choice.deny ? "error" : "accent" })),
     ),
+    writtenOut(view.choices, view.room),
     h("row", { key: "actions", role: "omp.actions", gap: "sm", align: "center" }, [
       view.remaining !== undefined ? h("elapsed", { key: "timer", age: -Math.max(0, view.remaining), format: "short" }) : null,
       h("spacer", { key: "fill", grow: 1 }),
@@ -305,13 +331,20 @@ export interface Toast {
   action?: { act: string; label?: string; run(): void };
 }
 
+/**
+ * Tern draws three toasts: a failure (`error`: a warning mark, a red ring), a
+ * notice (`info`: an i, the accent) and, for any other tone, a success with its
+ * check. A warning is a notice: under its own name it would wear the check.
+ */
+const TOAST_TONE: Record<NonNullable<Toast["tone"]>, string | undefined> = { error: "error", warning: "info", success: "success", info: undefined };
+
 export function toastNodes(toasts: readonly Toast[]): Node[] {
   return toasts.map(toast =>
     h("toast", {
       key: `toast${toast.id}`,
       text: toast.text,
       ...(toast.sub ? { sub: toast.sub } : {}),
-      ...(toast.tone && toast.tone !== "info" ? { tone: toast.tone } : {}),
+      ...(TOAST_TONE[toast.tone ?? "info"] ? { tone: TOAST_TONE[toast.tone ?? "info"] } : {}),
       ttl: toast.action ? 6000 : 2400,
       ...(toast.action ? { action: toast.action.act, ...(toast.action.label ? { label: toast.action.label } : {}), onAction: { [toast.action.act]: () => toast.action!.run() } } : {}),
     }),
@@ -331,7 +364,12 @@ export interface QuestionView {
   other: TextEditor | null;
   /** Answers given so far, for the summary line. */
   answered: number;
+  /** The panel is about a phone wide: no keys to name. */
+  narrow?: boolean;
 }
+
+/** How a model marks the option it would take: Tern draws it as a mark at the row's end. */
+const RECOMMENDED = /\s*\(recommended\)\s*$/i;
 
 /** AskUserQuestion, in the composer's place: one question at a time, its options, and a free answer. */
 export function questionPanel(view: QuestionView, on: { take(id: string): void; next(): void; back(): void; cancel(): void; edit(event: EditEvent): void; undo(): void }): Node {
@@ -340,28 +378,33 @@ export function questionPanel(view: QuestionView, on: { take(id: string): void; 
     h("row", { key: "head", gap: "sm", align: "baseline" }, [
       view.header ? h("badge", { key: "header", text: view.header, tone: "accent" }) : null,
       h("text", { key: "title", role: "omp.approval.title", tone: "accent", wrap: "word", grow: 1, text: view.question }),
-      view.total > 1 ? h("text", { key: "count", wrap: "none", spans: [s(`${view.index + 1} of ${view.total}`, "dim")] }) : null,
+      view.total > 1 ? h("text", { key: "count", wrap: "none", shrink: 0, spans: [s(`${view.index + 1} of ${view.total}`, "dim")] }) : null,
     ]),
     h(
       "list",
       {
         key: "choices",
-        role: "omp.approval.choices",
+        // Tern draws this list as options to choose among: a round mark for one answer, a square one for several,
+        // filled once taken, and each description on lines of its own under its option.
+        role: "omp.ask.options",
         selected: `dock.question.choices.${view.selected}`,
         actions: { click: "select", dblclick: "activate" },
         onSelect: (event: SelectEvent) => on.take(String(event.item).split(".").at(-1) ?? ""),
         onActivate: (event: ActivateEvent) => on.take(String(event.item).split(".").at(-1) ?? ""),
       },
-      view.options.map((option, index) =>
-        h("item", {
+      view.options.map((option, index) => {
+        const other = option.id === "other";
+        const recommended = !other && RECOMMENDED.test(option.label);
+        return h("item", {
           key: option.id,
-          role: "omp.approval.choice",
-          ...(view.multi ? { icon: option.checked ? "check-square" : "square" } : {}),
-          label: [s(`${index + 1}  `, "dim mono"), s(option.label, option.checked ? "accent" : "")],
+          role: other ? (view.multi ? "omp.ask.other.check" : "omp.ask.other") : view.multi ? "omp.ask.check" : "omp.ask.option",
+          ...(view.multi && option.checked ? { icon: "check" } : {}),
+          label: [s(`${index + 1}  `, "dim mono"), s(recommended ? option.label.replace(RECOMMENDED, "") : option.label)],
           ...(option.detail ? { detail: [s(option.detail, "muted")] } : {}),
-          tone: "accent",
-        }),
-      ),
+          ...(recommended ? { value: [s("Recommended")] } : {}),
+          ...(option.checked ? { tone: "accent" } : {}),
+        });
+      }),
     ),
     view.other
       ? h("col", { key: "other", gap: "sm", role: "omp.form.field" }, [
@@ -379,7 +422,7 @@ export function questionPanel(view: QuestionView, on: { take(id: string): void; 
         ])
       : null,
     h("row", { key: "actions", role: "omp.actions", gap: "sm", align: "center" }, [
-      h("text", { key: "hint", spans: [s(view.multi ? "space toggles · enter continues" : "enter chooses", "dim")] }),
+      view.narrow ? null : h("text", { key: "hint", spans: [s(view.multi ? "space toggles · enter continues" : "enter chooses", "dim")] }),
       h("spacer", { key: "fill", grow: 1 }),
       actionButton("Skip", "cancel", ["escape"], on.cancel, undefined, "Leave the questions unanswered  escape"),
       view.index > 0 ? actionButton("Back", "back", ["shift", "tab"], on.back) : null,

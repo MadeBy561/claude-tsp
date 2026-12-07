@@ -61,7 +61,7 @@ export class Config {
       searchable: servers.length > 8,
       actions: [
         { id: "reconnect", label: "Reconnect", keys: ["enter"], primary: true },
-        { id: "toggle", label: "Enable / disable", keys: ["ctrl", "t"] },
+        { id: "toggle", label: "Enable / disable", short: "On / off", keys: ["ctrl", "t"] },
         { id: "close", label: "Close", keys: ["esc"], end: true },
       ],
       preview: id => {
@@ -147,10 +147,10 @@ export class Config {
       ],
       tab: "allow",
       actions: [
-        { id: "copy", label: "Copy rule", keys: ["enter"], primary: true },
-        { id: "mode", label: "Change mode", keys: ["ctrl", "t"] },
-        { id: "add", label: "Add rule", keys: ["ctrl", "n"] },
-        { id: "remove", label: "Remove rule", keys: ["ctrl", "d"] },
+        { id: "copy", label: "Copy rule", short: "Copy", keys: ["enter"], primary: true },
+        { id: "mode", label: "Change mode", short: "Mode", keys: ["ctrl", "t"] },
+        { id: "add", label: "Add rule", short: "Add", keys: ["ctrl", "n"] },
+        { id: "remove", label: "Remove rule", short: "Remove", keys: ["ctrl", "d"] },
         { id: "close", label: "Close", keys: ["esc"], end: true },
       ],
       empty: "No rules here",
@@ -370,13 +370,16 @@ export class Config {
     if (!listing) return;
     const hooks: any[] = Array.isArray(listing.hooks) ? listing.hooks : [];
     const catalog: any[] = Array.isArray(listing.eventCatalog) ? listing.eventCatalog : [];
-    const describe = (hook: any): string => String(hook.command ?? hook.prompt ?? hook.url ?? hook.name ?? hook.hook?.command ?? JSON.stringify(hook.hook ?? hook));
+    // What a hook runs, in Claude Code's own words for it where it gives them (`displayText`), else the command.
+    const describe = (hook: any): string => String(hook.displayText ?? hook.commandText ?? hook.command ?? hook.prompt ?? hook.url ?? hook.name ?? hook.hook?.command ?? JSON.stringify(hook.hook ?? hook));
+    // Where it comes from: the plugin by its name, else the settings file as Claude Code calls it.
+    const origin = (hook: any): string => (hook.pluginName ? `plugin ${String(hook.pluginName).split("@")[0]}` : String(hook.sourceLabel ?? hook.source ?? hook.scope ?? ""));
     const items: PickerItem[] = [
       ...hooks.map((hook, index) => ({
         id: `h${index}`,
         label: firstLine(describe(hook), 110),
         mono: true,
-        detail: [hook.event ?? hook.hookEvent ?? hook.hook_event, hook.matcher ? `matcher ${hook.matcher}` : "", hook.source ?? hook.scope ?? ""].filter(Boolean).join(" · "),
+        detail: [hook.event ?? hook.hookEvent ?? hook.hook_event, hook.matcher ? `matcher ${hook.matcher}` : "", hook.condition ? `if ${firstLine(hook.condition, 60)}` : "", origin(hook)].filter(Boolean).join(" · "),
         group: "hooks",
         search: JSON.stringify(hook).slice(0, 2000),
       })),
@@ -401,7 +404,7 @@ export class Config {
         const hook = id?.startsWith("h") ? hooks[Number(id.slice(1))] : undefined;
         return hook ? [h("code", { key: "json", lang: "json", wrap: true, text: JSON.stringify(hook, null, 2).slice(0, 8000) })] : [];
       },
-      choose: id => this.#app.copy(items.find(item => item.id === id)?.label ?? "", "Hook"),
+      choose: id => this.#app.copy(id?.startsWith("h") ? describe(hooks[Number(id.slice(1))]) : (items.find(item => item.id === id)?.label ?? ""), "Hook"),
       act: act => {
         if (act !== "edit") return;
         this.#app.picker = null;

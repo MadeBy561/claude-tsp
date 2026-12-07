@@ -13,7 +13,8 @@
  * conversation when both fit, a drawer from the bottom when they do not.
  */
 import { toolActivity, type Conversation, type Item } from "../model.js";
-import { firstLine, h, s, type Node } from "./h.js";
+import { firstLine, h, type Node, s, showPath, unmarked } from "./h.js";
+import { agentName } from "./tools.js";
 
 export interface AgentEntry {
   item: Item;
@@ -71,19 +72,21 @@ export const agentTitle = (item: Item): string => firstLine(item.args?.descripti
 const STEP_ICONS: Record<string, string> = { Bash: "terminal", Read: "file", Edit: "edit", Write: "write", NotebookEdit: "edit", Grep: "search", Glob: "search", WebSearch: "globe", WebFetch: "globe", LSP: "code", Agent: "agent", Task: "agent" };
 
 /** A step in a line: what it is for when the call says so, else the tool and what it acts on. */
-function stepText(step: Item): { icon: string; title: string; target?: string } {
+function stepText(step: Item, cwd: string): { icon: string; title: string; target?: string } {
   if (step.kind === "agent") return { icon: "agent", title: agentTitle(step) };
   const args = step.args || {};
   const name = String(step.name || "tool");
   const icon = STEP_ICONS[name] ?? (name.startsWith("mcp__") ? "plug" : "wrench");
-  const on = firstLine(args.command ?? args.file_path ?? args.path ?? args.pattern ?? args.query ?? args.url ?? args.subject ?? "", 70);
+  // A file is named as the transcript names it: from the project, not from the root of the disk.
+  const file = args.file_path ?? args.path;
+  const on = firstLine(args.command ?? (typeof file === "string" && cwd ? showPath(file, cwd) : file) ?? args.pattern ?? args.query ?? args.url ?? args.subject ?? "", 70);
   if (args.description) return { icon, title: firstLine(args.description, 90) };
   if (!on) return { icon, title: toolActivity(step) };
   return { icon, title: name.replace(/^mcp__/, "").replace(/__/g, " · "), target: on };
 }
 
 /** The last `count` steps of an agent, oldest first, as `trace` lines. */
-export function recentSteps(item: Item, count: number, now = Date.now()): Record<string, unknown>[] {
+export function recentSteps(item: Item, count: number, now = Date.now(), cwd = ""): Record<string, unknown>[] {
   const lines: Record<string, unknown>[] = [];
   const items = item.sub?.items ?? [];
   for (let index = items.length - 1; index >= 0 && lines.length < count; index -= 1) {
@@ -93,7 +96,7 @@ export function recentSteps(item: Item, count: number, now = Date.now()): Record
       const failed = step.isError === true || step.status === "error";
       lines.push({
         id: step.id,
-        ...stepText(step),
+        ...stepText(step, cwd),
         status: running ? "running" : failed ? "error" : "done",
         // A time worth a column: a call still going, or one that took a second or more.
         ...(running && step.startedAt ? { age: Math.max(0, now - step.startedAt) } : (step.durationMs ?? 0) >= 1000 ? { took: Math.round(step.durationMs!) } : {}),
@@ -117,7 +120,7 @@ function stats(item: Item, now: number): Record<string, number> {
 }
 
 /** An agent's head: who it is, what it was asked, how it stands. */
-function agentHead(entry: AgentEntry, now: number, tool: boolean): Node {
+function agentHead(entry: AgentEntry, now: number, tool: boolean, roomy: boolean): Node {
   const { item, depth } = entry;
   const args = item.args || {};
   const figures = stats(item, now);
@@ -125,11 +128,12 @@ function agentHead(entry: AgentEntry, now: number, tool: boolean): Node {
   return h("agent", {
     key: "head",
     role: "claude.agents.agent",
-    name: String(args.name ?? item.agentType ?? "agent"),
+    name: agentName(item),
     task: firstLine(args.description ?? args.prompt ?? "", 100) || undefined,
     status: item.agentStatus ?? "pending",
-    model: item.model || undefined,
-    tool: tool && agentLive(item) && item.activity ? { name: firstLine(item.activity, 60) } : null,
+    // In a narrow pane a model's name leaves the task no room and pushes the figures past the edge: the task stays.
+    model: (roomy && item.model) || undefined,
+    tool: tool && agentLive(item) && item.activity ? { name: firstLine(item.activity, 60).replace(/^Running\s+(?=\S)/, "") } : null,
     ...(Object.keys(figures).length ? { stats: figures } : {}),
     ...(badges.length ? { badges } : {}),
     ...(depth ? { depth } : {}),
@@ -155,6 +159,8 @@ export interface AgentsPaneView {
   /** The focused agent's conversation, built by the caller's transcript view. */
   transcript: Node[];
   layout: PaneLayout;
+  /** The project folder, so a step names a file from there. */
+  cwd?: string;
   now?: number;
 }
 
@@ -169,11 +175,11 @@ function overview(view: AgentsPaneView, on: AgentsPaneActions, now: number): (No
     const failed = item.isError === true || item.agentStatus === "failed" || Boolean(item.error);
     const output = (item.error || item.output || "").trim();
     return h("col", { key: `tile.${item.id}`, role: "claude.agents.tile", ...(live ? { tone: "info" } : failed ? { tone: "error" } : {}), gap: "xs", title: "Open this agent's conversation", onClick: () => on.focus(item.id) }, [
-      agentHead(entry, now, false),
+      agentHead(entry, now, false, view.layout.size === "lg"),
       live
-        ? h("trace", { key: "steps", role: "claude.agents.steps", variant: "rail", status: "running", lines: recentSteps(item, 4, now) })
+        ? h("trace", { key: "steps", role: "claude.agents.steps", variant: "rail", status: "running", lines: recentSteps(item, 4, now, view.cwd ?? "") })
         : output
-          ? h("text", { key: "result", role: "claude.agents.result", lines: 2, truncate: "end", wrap: "word", spans: [s(firstLine(output.replace(/\s+/g, " "), 220), failed ? "error" : "muted")] })
+          ? h("text", { key: "result", role: "claude.agents.result", lines: 2, truncate: "end", wrap: "word", spans: [s(firstLine(unmarked(output).replace(/\s+/g, " "), 220), failed ? "error" : "muted")] })
           : null,
     ]);
   });
@@ -194,7 +200,9 @@ function focused(view: AgentsPaneView, item: Item, on: AgentsPaneActions, now: n
       many ? h("text", { key: "at", role: "claude.agents.at", wrap: "none", spans: [s(`${at + 1} of ${view.agents.length}`, "muted")] }) : null,
       many ? button("next", { icon: "arrow-right", variant: "quiet", title: "The agent after", aria: "The agent after", onClick: () => on.focus(neighbour(1)?.id ?? null) }) : null,
     ]),
-    agentHead(entry, now, true),
+    agentHead(entry, now, true, view.layout.size === "lg"),
+    // Where the head has no room for it, the model has a line of its own.
+    view.layout.size !== "lg" && item.model ? h("text", { key: "model", role: "claude.agents.model", lines: 1, truncate: "end", spans: [s(item.model, "muted mono")] }) : null,
     // The conversation scrolls on its own under the head, and keeps to its end while the agent works.
     h("scroll", { key: "body", role: "claude.agents.body", grow: 1, variant: "fade", ...(live ? { stick: "end" } : {}), gap: "sm" }, [
       item.args?.prompt && !view.transcript.length ? h("card", { key: "prompt", role: "omp.user", tone: "user" }, [h("md", { key: "text", text: String(item.args.prompt).slice(0, 20_000) })]) : null,
@@ -225,7 +233,6 @@ export function agentsPane(view: AgentsPaneView, on: AgentsPaneActions): Node {
     {
       key: "agents",
       role: "claude.agents",
-      ...(view.layout.touch ? { tone: "touch" } : {}),
       side: view.layout.side,
       variant: view.layout.side === "right" ? "inset" : "edge",
       modal: false,

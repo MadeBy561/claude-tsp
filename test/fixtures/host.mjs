@@ -53,6 +53,9 @@ export function fakeHost(over = {}) {
     linkSheet(id, head, text, url) {
       host.links.push({ id, head, text, url });
     },
+    async load(subtype) {
+      return host.cc.request(subtype, {});
+    },
     cc: {
       async request(subtype, payload) {
         host.requests.push([subtype, payload]);

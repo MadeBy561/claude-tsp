@@ -29,6 +29,18 @@ interface Pending {
 export const PROTOCOL_ARGS: readonly string[] = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--include-hook-events", "--replay-user-messages", "--permission-prompt-tool", "stdio"];
 
 /**
+ * What a process that went down said last, short enough to read. A crash of Claude Code's runtime prints a
+ * page (its features, its built-in modules): the reason and the address of its report are what is kept.
+ */
+export function lastWords(stderr: string): string {
+  const text = stderr.trim();
+  const panic = text.match(/^panic(?:\([^)]*\))?: .+$/m)?.[0];
+  if (!panic) return text.slice(-1200);
+  const report = text.match(/https:\/\/bun\.report\/\S+/)?.[0];
+  return report ? `${panic}\nIts report: ${report}` : panic;
+}
+
+/**
  * Events: `message` (a conversation record), `request` ({id, request}: the CLI
  * asks us something), `cancel` (request id the CLI withdrew), `stderr`
  * (chunk), `exit` ({code, signal}), `error` (spawn failure).

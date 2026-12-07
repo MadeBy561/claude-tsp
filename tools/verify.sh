@@ -74,7 +74,13 @@ idle() { sleep 2; local n=0; while [ $n -lt "${1:-60}" ]; do
     [ "$(count '[data-role="omp.working"]')" -eq 0 ] && break
     [ "$(count '[data-role="omp.approval.title"]')" -gt 0 ] && ctl key ctrl+Enter >/dev/null
     sleep 1; n=$((n+1)); done; sleep 1; }
-start() { "$D/serve.sh" stop $S; rm -f $TRACE; "$D/serve.sh" start $S $DEMO "TMPDIR=$W/tmp CLAUDE_TSP_HOME=$TSPHOME CLAUDE_TSP_TRACE=$TRACE $1"; until_ '[data-role="omp.composer.model"]' 30; sleep 3; }
+# A session is ready when Claude Code has answered, which is when the context meter shows: what is sent before that
+# is held and runs later, and the keys a check sends after it would go nowhere. A session with no model to run on
+# (signed out) never shows one, and is not waited for long.
+ready() { until_ '[data-role="omp.composer.context"]' 15; sleep 2; }
+# VERIFY_ENV: assignments put before every session's command, to run the suite another way: on another Claude
+# Code (CLAUDE_TSP_BIN=/path/claude, CLAUDE_PI_BIN=/path/claude), in another config folder.
+start() { "$D/serve.sh" stop $S; rm -f $TRACE; "$D/serve.sh" start $S $DEMO "TMPDIR=$W/tmp CLAUDE_TSP_HOME=$TSPHOME CLAUDE_TSP_TRACE=$TRACE ${VERIFY_ENV:-} $1"; until_ '[data-role="omp.composer.model"]' 30; ready; }
 seen() { local n=0; while [ $n -lt "${3:-20}" ]; do ctl tree 2>/dev/null | grep -qF "$2" && { ok "$1" 1; return; }; sleep 1; n=$((n+1)); done; ok "$1" 0 "never saw '$2'"; }
 cmd() { ctl key ctrl+u >/dev/null; ctl type "\"$1\"" >/dev/null; typed; ctl key Enter >/dev/null; sleep "${2:-2}"; }
 # The newest Claude Code process the surface runs with config directory DIR (other sessions are running too).
@@ -105,17 +111,18 @@ key shift+Tab; sleep 2; says "Shift+Tab steps the mode (Plan)" '[data-role="clau
 key shift+Tab; sleep 2; says "Shift+Tab steps over auto, which this model lacks (Ask)" '[data-role="claude.composer.mode"]' "Ask"
 
 say "Call the Bash tool once, foreground, with exactly: for i in \$(seq 1 40); do echo tock \$i; sleep 3; done" 3; approve 1; sleep 6
-key ctrl+b; until_ '[data-role="omp.hud.jobs"]' 20
-has "Ctrl+B backgrounds it: the pill shows" '[data-role="omp.hud.jobs"]'
+key ctrl+b; until_ '[data-role="omp.tray.card"]' 20
+has "Ctrl+B backgrounds it: its card shows in the tray" '[data-role="omp.tray.card"]'
 idle 40; say "/tasks" 2
 says "/tasks lists the background command" '.sf-region.sf-layer' "tock"
 key ctrl+x; sleep 4; key Escape
-hasnt "Stop ends the background command" '[data-role="omp.hud.jobs"]'
-# The stop is told to the model as a turn of its own: let that end before the next prompt.
-idle 40
+hasnt "Stop ends the background command" '[data-role="omp.tray.card"]'
+# The stop is told to the model with the next prompt, under a notice that says no person wrote it. The local
+# model sometimes takes the prompt for a part of that notice and refuses it: a prompt that asks nothing goes first.
+say "Reply with the single word ok." 3; idle 40
 
-say "Call AskUserQuestion with one question: Which color? header Color, options Red and Blue with short descriptions." 3; until_ '[data-role="omp.approval.choices"]' 40
-says "a question panel" "$APPROVAL" "Which color?"
+say "Call AskUserQuestion with one question: Which color? header Color, options Red and Blue with short descriptions." 3; until_ '[data-role="omp.ask.options"]' 40
+says "a question panel" "$APPROVAL" "Which color"
 approve 2 5; idle 40
 says "the answer is recorded on the card" '[data-role="omp.tool.askuserquestion"]' "Blue"
 
@@ -125,7 +132,7 @@ say "Create two tasks with TaskCreate named alpha and beta, then mark alpha in_p
 idle 60
 has "a subagent card" '[data-role="omp.task.agent"]'
 has "the task list above the composer" '[data-role="omp.hud.todo"]'
-says "the composer counts the session's subagents" '[data-role="claude.composer.agents"]' "1 agent"
+says "the tray keeps the subagent that finished" '[data-role="omp.tray.name"]' "1 finished"
 key alt+a; sleep 2
 has "Alt+A opens the agents pane" '[data-role="claude.agents"]'
 has "one agent in the session opens on its conversation" '[data-role="claude.agents.nav"]'
@@ -159,6 +166,14 @@ says "/btw answers from the conversation" '[data-role="omp.overlay.btw"]' "PAPAY
 key Escape
 key alt+t; sleep 2; titled "Alt+T turns thinking off" '[data-role="omp.composer.model.effort"]' "Thinking is off"
 key alt+t; sleep 2; titled "Alt+T turns it back on" '[data-role="omp.composer.model.effort"]' "Effort:"
+# The command menu at the caret: a row keeps to the menu, so the value at its end (the model in use) is in sight.
+key ctrl+u; ctl type '"/"' >/dev/null; until_ '.sf-overlay .sf-item-value' 8
+[ "$(ctl tree '.sf-overlay .sf-ov-card, .sf-overlay .sf-item-value' 2>/dev/null | python3 -c 'import json,sys
+try:
+    nodes = json.load(sys.stdin)["nodes"]; card = nodes[0]["rect"]; value = nodes[1]["rect"]
+    print(1 if value[2] > 0 and value[0] + value[2] <= card[0] + card[2] + 1 else 0)
+except Exception: print(0)')" = 1 ] && ok "the command menu keeps each row's value inside it" 1 || ok "the command menu keeps each row's value inside it" 0
+key Escape ctrl+u
 say "/effort" 2
 has "/effort opens the effort dialog" '[data-role="omp.overlay.effort"]'
 says "a local model has its own three levels on the track" '[data-role="claude.effort.label"]' "low | high | max"
@@ -179,7 +194,7 @@ says "Claude Code's own status line is drawn when switched on" '[data-role="clau
 say "/statusline" 3; hasnt "and leaves when switched off" '[data-role="claude.status.line"]'
 say "/plugin" 3; says "/plugin lists the plugin given on the command line" '.sf-region.sf-layer .sf-picker' "pi-harness"; key Escape; sleep 1
 say "/add-dir $OTHER" 3; until_ '[data-role="omp.composer.model"]' 30; sleep 3
-say "/permissions" 5; says "/add-dir adds the folder" '.sf-region.sf-layer' "$NAME/other"; key Escape
+say "/permissions" 2; until_ '.sf-region.sf-layer .sf-picker' 30; sleep 1; says "/add-dir adds the folder" '.sf-region.sf-layer' "$NAME/other"; key Escape
 say "/rename verify run" 3; says "/rename names the session" '[data-role="omp.status.session"]' "verify run"
 say "/export $W/export.md" 2; [ -s $W/export.md ] && ok "/export writes the conversation" 1 || ok "/export writes the conversation" 0
 say "/attach $PWD/../pi-tsp-public/docs/pi-tsp-settings.png" 2
@@ -217,8 +232,11 @@ titled "Settings: Enter during a turn can queue for after it" '[data-role="omp.q
 # The queued message starts a turn of its own a moment after the first ends: wait for its answer, not for a quiet moment.
 idle 60; until_text '[data-role="omp.assistant"]' "LATER" 300; idle 60
 says "the queued message is sent when the turn ends" '[data-role="omp.assistant"]' "LATER"
+# Both sessions ran on the model named at launch, which is not the default: the chip must still name it.
+was=$(text '[data-role="omp.composer.model"]')
 say "/resume" 3; key Down Enter; until_ '[data-role="omp.composer.model"]' 30; sleep 5
 has "/resume redraws another session" '[data-role="omp.compaction"], [data-role="omp.user"]'
+[ -n "$was" ] && [ "$(text '[data-role="omp.composer.model"]')" = "$was" ] && ok "and the model chip names the model the session was on" 1 || ok "and the model chip names the model the session was on" 0 "was '$was', now '$(text '[data-role="omp.composer.model"]')'"
 say "/trace" 3
 say "Call the Bash tool once with exactly: echo alpha; echo beta" 3; approve 1; idle 40
 say "/inspect" 3
@@ -272,13 +290,15 @@ EOF
 start "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=1 CLAUDE_CONFIG_DIR=$HOME/.claude-pi claude-tsp --model haiku --permission-mode plan --mcp-config $W/mcp.json --settings $W/settings.json"
 says "the stock profile is named Claude Code" '[data-role="omp.welcome"]' "Claude Code"
 says "a Claude model is named" '[data-role="omp.composer.model"]' "Haiku"
-say "/effort" 2
+# Sent while Claude Code is still starting, the command is held and runs when the start is over: the dialog is waited for.
+say "/effort" 2; until_ '[data-role="claude.effort.label"]' 25
 says "a Claude model has Claude Code's five levels" '[data-role="claude.effort.label"]' "low | medium | high | xhigh | max"
 key Tab; sleep 1; key s; sleep 3
 has "Tab turns Ultracode on in the dialog and S applies it to the session" '[data-role="claude.composer.ultracode"]'
 say "/effort low" 3
 has "Ultracode stays on when the level changes" '[data-role="claude.composer.ultracode"]'
-say "/add-dir $OTHER" 3; until_ '[data-role="omp.composer.model"]' 30; sleep 5
+# The new process starts without it and is given it once it answers: on a busy machine that is more than a few seconds.
+say "/add-dir $OTHER" 3; until_ '[data-role="omp.composer.model"]' 30; sleep 3; until_ '[data-role="claude.composer.ultracode"]' 30
 has "Ultracode is put back when the surface restarts Claude Code's process" '[data-role="claude.composer.ultracode"]'
 say "/effort ultracode off" 3
 hasnt "/effort ultracode off turns it off" '[data-role="claude.composer.ultracode"]'
@@ -368,7 +388,7 @@ seen "/stats counts the stored sessions" "Longest session" 40
 ctl key Escape >/dev/null; sleep 1
 cmd /release-notes 2
 until_ '[data-role="omp.overlay.release-notes"]' 10
-n=0; rn=0; while [ $n -lt 25 ]; do ctl tree 2>/dev/null | grep -qE '"text":"[0-9]+\.[0-9]+\.[0-9]+"' && { rn=1; break; }; sleep 1; n=$((n+1)); done
+n=0; rn=0; while [ $n -lt 25 ]; do ctl tree 2>/dev/null | grep -qE '"text":"[0-9]+\.[0-9]+\.[0-9]+( +\(installed\))?"' && { rn=1; break; }; sleep 1; n=$((n+1)); done
 ok "/release-notes shows the changelog's versions" $rn
 ctl key Escape >/dev/null; sleep 1
 cmd /upgrade
@@ -466,6 +486,24 @@ cmd "/remote-control off" 5
 ctl key ctrl+u >/dev/null; ctl type '"/remote-c"' >/dev/null; sleep 2
 ctl tree 2>/dev/null | grep -qF '"text":"on"' && ok "/remote-control off disconnects" 0 || ok "/remote-control off disconnects" 1
 ctl key Escape >/dev/null; ctl key ctrl+u >/dev/null; sleep 1
+# Tern stops reading the pane (a client asleep with the tab open, a daemon held up): the turn has to go on. This
+# Tern is stopped in the middle of a turn of single commands, and the calls Claude Code stores meanwhile are
+# counted. The first seconds prove nothing (what is written still fits the terminal's own buffer): the ten after.
+calls() { cat "$HOME/.claude/projects/-tmp-ctsp-verify-$NAME-demo"/*.jsonl 2>/dev/null | grep -c '"type":"tool_use"'; }
+cmd "Run the Bash command date +%T forty times: one call per message, wait for each result before the next, and write nothing between the calls." 2
+n=0; c0=$(calls); while [ $n -lt 40 ] && [ "$(calls)" -lt $((c0+2)) ]; do sleep 1; n=$((n+1)); done
+TERN=$(pgrep -f "tern serve --control /tmp/ctsp-$S.sock" | head -1)
+kill -STOP $TERN; sleep 12; c1=$(calls); sleep 10; c2=$(calls); kill -CONT $TERN
+[ $((c2-c1)) -ge 3 ] && ok "a turn goes on while Tern is not reading the pane" 1 || ok "a turn goes on while Tern is not reading the pane" 0 "$((c2-c1)) calls in ten seconds"
+sleep 2; ctl key Escape >/dev/null; until_ '[data-role="omp.working"]' 20 gone
+hasnt "and the screen has caught up when Tern reads again" '[data-role="omp.working"]'
+# Claude Code goes down (its runtime does crash, now and then, in a long session): it is started again in the
+# session it was in, and what is sent next is answered there.
+CC=$(for p in $(pgrep -f 'input-format stream-json'); do [ "$(readlink "/proc/$p/cwd")" = "$DEMO" ] && echo "$p"; done | tail -1)
+kill -SEGV "$CC"; until_text '[data-role="omp.notice.warning"]' "started again" 100
+says "Claude Code that crashes is started again in its session" '[data-role="omp.notice.warning"]' "crashed (SIGSEGV) and was started again in this session"
+cmd "Reply with the single word HERON." 3; idle 40
+says "and the next message is answered" '[data-role="omp.assistant"]' "HERON"
 }
 
 s_plugins() {
@@ -533,6 +571,17 @@ one() {
 }
 finish() {
   "$D/serve.sh" stop $S; kill $(jobs -p) 2>/dev/null; rm -f /tmp/ctsp-$S.log /tmp/ctsp-$S.sock
+  # claude-pi's plugin keeps each step's reasoning in a folder a session: the ones these sessions made go with them.
+  local stored
+  for stored in "$HOME/.claude/projects/-tmp-ctsp-verify-$NAME-demo"/*.jsonl "$HOME/.claude/projects/-tmp-ctsp-verify-$NAME-other"/*.jsonl; do
+    [ -f "$stored" ] && rm -rf "$HOME/.claude-pi/reasoning/$(basename "$stored" .jsonl)"
+  done
+  # And the ones whose session left no file behind (a conversation cleared or deleted on the way): by where it worked.
+  local kept first
+  for kept in "$HOME/.claude-pi/reasoning"/*/; do
+    first=$(ls "$kept" 2>/dev/null | head -1)
+    [ -n "$first" ] && grep -qs "\"cwd\":\"$W/" "$kept$first" && rm -rf "$kept"
+  done
   rm -rf "$W" "$HOME/.claude/projects/-tmp-ctsp-verify-$NAME-demo" "$HOME/.claude/projects/-tmp-ctsp-verify-$NAME-other"
   rmdir /tmp/ctsp-verify 2>/dev/null; return 0
 }

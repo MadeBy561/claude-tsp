@@ -78,6 +78,7 @@ export class Browse {
       actions: chooseActions("Go there"),
       choose: id => {
         this.#app.picker = null;
+        this.#app.conv.showItem(id);
         this.#app.render();
         const target = this.#app.main.locate(id);
         if (target) this.#app.surface.reveal(target, "start");

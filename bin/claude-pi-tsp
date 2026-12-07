@@ -10,8 +10,11 @@ HERE="$(dirname "$(readlink -f "$0")")"
 export CLAUDE_CONFIG_DIR="${CLAUDE_PI_CONFIG_DIR:-$ROOT}"
 export DISABLE_AUTOUPDATER=1
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1
-export CLAUDE_TSP_BIN="$USER_HOME/.local/share/claude-pi/claude"
+# CLAUDE_PI_BIN tries the toolkit on another Claude Code (a newer one, before it is installed).
+export CLAUDE_TSP_BIN="${CLAUDE_PI_BIN:-$USER_HOME/.local/share/claude-pi/claude}"
 export CLAUDE_TSP_PROFILE=claude-pi
+# The toolkit's own folder (its local model's settings, the reasoning its plugin keeps): the surface reads them there.
+export CLAUDE_PI_ROOT="$ROOT"
 tmpl="$(<"$ROOT/system-prompt.md")"
 prompt="${tmpl//\{\{CWD\}\}/$PWD}"
 args=(--system-prompt "$prompt"
@@ -20,4 +23,6 @@ args=(--system-prompt "$prompt"
 if [ -z "${CLAUDE_PI_NO_MOD:-}" ] && [ -f "$ROOT/mods/pi-harness/.claude-plugin/plugin.json" ]; then
   args+=(--plugin-dir "$ROOT/mods/pi-harness")
 fi
+# What brings this session back when the terminal restarts is this launcher, with the user's own arguments.
+export CLAUDE_TSP_LAUNCHER="$HERE/claude-pi-tsp" CLAUDE_TSP_WRAPPED="${#args[@]}"
 exec node "$HERE/claude-tsp" "${args[@]}" "$@"

@@ -5,11 +5,13 @@
 import { existsSync } from "node:fs";
 import type { Item } from "../model.js";
 import { sidechainFile } from "../paths.js";
+import { storedReasoning, withReasoning } from "../pi.js";
 import { readEntries } from "../sessions.js";
 import { agentsOf, agentsPane, agentTitle, type PaneLayout } from "../view/agents.js";
 import { duration, firstLine, h, s, tokens, type Node } from "../view/h.js";
 import type { PickerItem } from "../view/overlays.js";
 import { TranscriptView } from "../view/transcript.js";
+import { tape, tray, trayCards } from "../view/tray.js";
 import type { Host } from "./host.js";
 
 /** What this needs of the app. */
@@ -20,6 +22,12 @@ export class Agents {
   /** The agents pane beside the conversation: which agent it shows, and whether it follows the newest one running. */
   #pane: { focus: string | null } | null = null;
   #paneView: { id: string; view: TranscriptView } | null = null;
+  /** The tray: the card looked at closer, and the count that brings the keyboard into the cards. */
+  #trayPeek: string | null = null;
+  #trayFocus = 0;
+  #tape = false;
+  /** What the command looked at closer has printed, read again while the look stays open. */
+  #trayOutput: { ref: string; text: string; timer: ReturnType<typeof setInterval> | null } | null = null;
 
   constructor(app: Needs) {
     this.#app = app;
@@ -147,6 +155,112 @@ export class Agents {
     });
   }
 
+  /** Whether the agents pane is open. */
+  get paneOpen(): boolean {
+    return this.#pane !== null;
+  }
+
+  /** The tray's cards as they stand, and its node for the dock. */
+  tray(): { node: Node; cards: number } {
+    const cards = trayCards(this.#app.conv);
+    if (this.#trayPeek && !cards.some(card => card.ref === this.#trayPeek)) this.#trayPeek = null;
+    const conv = this.#app.conv;
+    const main = this.#app.approvals.length || this.#app.questions.length ? "waiting" : conv.busy ? "working" : "idle";
+    this.#watchOutput(cards.find(card => card.ref === this.#trayPeek)?.task?.id ?? null);
+    return { node: tray(cards, { peek: this.#trayPeek, focus: this.#trayFocus, main, output: this.#trayOutput?.text ?? "", cwd: this.#app.cwd }), cards: cards.length };
+  }
+
+  /** Reads what the command `id` has printed, now and every two seconds, for as long as its closer look is open. */
+  #watchOutput(id: string | null): void {
+    const ref = id ? `job:${id}` : "";
+    if ((this.#trayOutput?.ref ?? "") === ref) return;
+    if (this.#trayOutput?.timer) clearInterval(this.#trayOutput.timer);
+    this.#trayOutput = null;
+    if (!id) return;
+    const watch = { ref, text: "", timer: null as ReturnType<typeof setInterval> | null };
+    const read = (): void => {
+      void this.#app.cc
+        .request("get_task_output", { task_id: id }, 10_000)
+        .then(result => {
+          const text = String(result?.output ?? result?.text ?? "");
+          if (this.#trayOutput !== watch || text === watch.text) return;
+          watch.text = text;
+          this.#app.schedule();
+        })
+        .catch(() => undefined);
+    };
+    watch.timer = setInterval(read, 2000);
+    watch.timer.unref?.();
+    this.#trayOutput = watch;
+    read();
+  }
+
+  /** The Tape, while it is open: the tray's work over time, in an overlay of its own. */
+  tapeNode(): Node | null {
+    if (!this.#tape) return null;
+    return h("overlay", { key: "tape", role: "omp.overlay.tape", size: "full", modal: true }, [tape(this.#app.conv)]);
+  }
+
+  /** Whether the Tape is open: its live edge moves with the clock, so it is drawn again each second. */
+  get tapeOpen(): boolean {
+    return this.#tape;
+  }
+
+  /** Closes the Tape; false when it was not open. */
+  closeTape(): boolean {
+    if (!this.#tape) return false;
+    this.#tape = false;
+    this.#app.schedule();
+    return true;
+  }
+
+  /** Brings the keyboard into the tray's cards; false when there are none. */
+  focusTray(): boolean {
+    if (!trayCards(this.#app.conv).length) return false;
+    this.#trayFocus += 1;
+    this.#app.schedule();
+    return true;
+  }
+
+  /** What the user asked of a card: look closer, open it, stop it. */
+  trayAction(name: string, ref: string): void {
+    const cards = trayCards(this.#app.conv);
+    const card = cards.find(entry => entry.ref === ref);
+    // A row of the done card names a finished agent that has no card of its own.
+    const agent = card?.agent ?? (ref.startsWith("agent:") ? agentsOf(this.#app.conv).find(entry => entry.item.id === ref.slice(6))?.item : undefined);
+    switch (name) {
+      case "tray.peek":
+        this.#trayPeek = card ? card.ref : null;
+        break;
+      case "fleet.tape":
+        this.#tape = ref === "on";
+        break;
+      case "tray.open":
+      case "tray.thread":
+        this.#tape = false;
+        if (agent) {
+          this.#trayPeek = null;
+          this.#pane = { focus: agent.id };
+        } else if (card?.item === "job") {
+          this.#trayPeek = null;
+          this.pickBackground();
+        } else if (card?.item === "done") this.#trayPeek = card.ref;
+        break;
+      case "tray.stop":
+      case "tray.kill":
+        if (agent?.taskId && (agent.agentStatus === "running" || agent.agentStatus === "pending")) void this.#app.stopTask(agent.taskId, agentTitle(agent));
+        else if (card?.task) void this.#app.stopTask(card.task.id, firstLine(card.task.description, 60)).then(() => this.#app.conv.background.delete(card.task!.id));
+        break;
+      case "agents.open":
+        // The phone's chip: the pane with every agent of the session.
+        if (agentsOf(this.#app.conv).length) this.#pane = { focus: null };
+        break;
+      default:
+        break;
+    }
+    this.#app.schedule();
+  }
+
   /** Opens the agents pane (on one agent, when given), or hides it. */
   togglePane(item?: Item): void {
     if (item) this.#pane = { focus: item.id };
@@ -180,7 +294,7 @@ export class Agents {
       if (sub && !sub.items.length && focus.taskId && this.#app.conv.sessionId) {
         const path = sidechainFile(this.#app.cwd, this.#app.conv.sessionId, focus.taskId);
         try {
-          if (existsSync(path)) this.#app.conv.loadSidechain(focus, readEntries(path));
+          if (existsSync(path)) this.#app.conv.loadSidechain(focus, withReasoning(readEntries(path), storedReasoning(this.#app.conv.sessionId, focus.taskId)));
         } catch {
           /* its report still shows */
         }
@@ -189,7 +303,7 @@ export class Agents {
       transcript = sub ? this.#paneView.view.build(sub, { ...this.#app.viewCtx(), sub: true }) : [];
     } else this.#paneView = null;
     return agentsPane(
-      { agents, focus, transcript, layout },
+      { agents, focus, transcript, layout, cwd: this.#app.cwd },
       {
         focus: id => {
           this.#pane = { focus: id };
@@ -211,7 +325,7 @@ export class Agents {
     if (sub && !sub.items.length && item.taskId && this.#app.conv.sessionId) {
       const path = sidechainFile(this.#app.cwd, this.#app.conv.sessionId, item.taskId);
       try {
-        if (existsSync(path)) this.#app.conv.loadSidechain(item, readEntries(path));
+        if (existsSync(path)) this.#app.conv.loadSidechain(item, withReasoning(readEntries(path), storedReasoning(this.#app.conv.sessionId, item.taskId)));
       } catch {
         /* the report below still shows */
       }

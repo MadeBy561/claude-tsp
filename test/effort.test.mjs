@@ -65,7 +65,7 @@ test("the composer shows ultracode and the agents, and drops the speed on a narr
   const group = role(wide, "omp.composer.effort")[0];
   assert.deepEqual(group.children.map(child => child.props.role), ["claude.composer.ultracode", "claude.composer.mode", "claude.composer.agents"]);
   const chip = role(wide, "claude.composer.agents")[0];
-  assert.match(JSON.stringify(chip.children.map(child => child.props.spans ?? "")), /1 agent/);
+  assert.match(JSON.stringify(chip.children.map(child => child.props.spans ?? "")), /1 working/);
   assert.equal(chip.props.tone, "info");
   chip.handlers.onClick();
   role(wide, "claude.composer.ultracode")[0].handlers.onClick();

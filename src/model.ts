@@ -193,6 +193,12 @@ export function partialJson(text: string): Record<string, any> | null {
   return null;
 }
 
+/** Whether two ids name one model: a `[1m]` suffix is the size of the context window, not another model. */
+export function sameModel(a: string, b: string): boolean {
+  const plain = (id: string): string => id.replace(/\[1m\]$/, "");
+  return plain(a) === plain(b);
+}
+
 /** A model id as people read it: `claude-opus-5-5` → `Opus 5.5`, a `[1m]` suffix dropped. */
 export function modelLabel(model: unknown): string {
   if (!model) return "";
@@ -243,8 +249,14 @@ const BASH_INPUT = /^<bash-input>([\s\S]*?)<\/bash-input>/;
 const BASH_STDOUT = /<bash-stdout>([\s\S]*?)<\/bash-stdout>/;
 const BASH_STDERR = /<bash-stderr>([\s\S]*?)<\/bash-stderr>/;
 
+/** A stored conversation opens on its end: about this many items are drawn, the rest a press away. */
+export const DRAWN_AT_OPEN = 600;
+
 export class Conversation {
   items: Item[] = [];
+  /** The first item drawn, by id; null draws everything. Set when a long stored conversation is opened. */
+  drawnFrom: string | null = null;
+  #drawnAt = 0;
   busy = false;
   compacting = false;
   model = "";
@@ -264,6 +276,8 @@ export class Conversation {
   todos: TodoPhase[] | null = null;
   queue: Queued[] = [];
   background = new Map<string, BackgroundTask>();
+  /** When this sitting began: what ended before it is the session's history, not work to report on. */
+  since = 0;
   /** Status texts plugins set (`$.ui.status`), by plugin. */
   statuses = new Map<string, string>();
   /** The account's usage windows, by name (`five_hour`, `seven_day`). */
@@ -300,6 +314,8 @@ export class Conversation {
   #run = { input: 0, output: 0, total: 0, costAtStart: 0 };
   #tasks = new Map<string, TodoItem>();
   #silent = new Set<string>();
+  /** What a command sent for its effect alone answers with: drawn nowhere, once, if it comes soon. */
+  #silentReplies: { reply: RegExp; until: number }[] = [];
 
   constructor(root?: Conversation, prefix = "") {
     this.root = root ?? this;
@@ -392,14 +408,71 @@ export class Conversation {
     return queued;
   }
 
-  /** A message sent for its effect only (a slash command): its replay is not drawn. */
-  silence(uuid: string): void {
+  /**
+   * A message sent for its effect only (a slash command): its replay is not
+   * drawn, nor the line it is known to answer with (`reply`), which a toast
+   * has already said.
+   */
+  silence(uuid: string, reply?: RegExp): void {
     this.#silent.add(uuid);
+    if (reply) this.#silentReplies.push({ reply, until: Date.now() + 15_000 });
+  }
+
+  /**
+   * Whether a command's output is the answer to a silenced command: taken off
+   * the list as it is found. An answer that never came is not waited for, or
+   * the same words asked for later by hand would vanish.
+   */
+  #answersSilenced(text: string): boolean {
+    const now = Date.now();
+    this.#silentReplies = this.#silentReplies.filter(entry => entry.until > now);
+    const at = this.#silentReplies.findIndex(entry => entry.reply.test(text));
+    if (at < 0) return false;
+    this.#silentReplies.splice(at, 1);
+    return true;
+  }
+
+  /** The index of the first item drawn: what comes before it is in the conversation and not on screen. */
+  drawnStart(): number {
+    if (!this.drawnFrom) return 0;
+    if (this.items[this.#drawnAt]?.id !== this.drawnFrom) {
+      this.#drawnAt = this.items.findIndex(item => item.id === this.drawnFrom);
+      // The item went (a rewind past it): everything is drawn again.
+      if (this.#drawnAt < 0) {
+        this.#drawnAt = 0;
+        this.drawnFrom = null;
+      }
+    }
+    return this.#drawnAt;
+  }
+
+  /** Draws `count` more of what came before. */
+  showEarlier(count: number = DRAWN_AT_OPEN): void {
+    this.#drawFrom(Math.max(0, this.drawnStart() - count));
+    this.touch();
+  }
+
+  /** Makes sure an item is among those drawn, before a jump to it. */
+  showItem(id: string): void {
+    const at = this.drawnFrom ? this.items.findIndex(item => item.id === id) : -1;
+    if (at < 0 || at >= this.drawnStart()) return;
+    this.#drawFrom(at);
+    this.touch();
+  }
+
+  /** Starts drawing at `index`, or a little before it at the message of yours the work there answers. */
+  #drawFrom(index: number): void {
+    let at = index;
+    for (let back = 0; at > 0 && back < DRAWN_AT_OPEN / 2 && this.items[at]!.kind !== "user"; back += 1) at -= 1;
+    if (this.items[at]?.kind !== "user") at = index;
+    this.drawnFrom = at > 0 ? this.items[at]!.id : null;
+    this.#drawnAt = at;
   }
 
   /** Empties the conversation (`/clear`, a new session). */
   reset(): void {
     this.items = [];
+    this.drawnFrom = null;
     this.#byKey.clear();
     this.#byToolCall.clear();
     this.#agents.clear();
@@ -670,6 +743,8 @@ export class Conversation {
           this.add({ kind: "error", text: String(block.text), msg: stream.seq, at }, "e");
           continue;
         }
+        // A command answers in a reply of no model's: the answer to one sent for its effect alone is not drawn.
+        if (synthetic && !this.#restoring && this.#answersSilenced(String(block.text).trim())) continue;
         const item = this.#whole(stream, "assistant", at);
         item.text = block.text;
         item.status = "done";
@@ -790,7 +865,7 @@ export class Conversation {
     const stdout = text.match(LOCAL_STDOUT) ?? text.match(LOCAL_STDERR);
     if (stdout) {
       const body = (stdout[1] ?? "").trim();
-      if (body && !/^(Compacted|\(no content\))\s*$/.test(body)) this.add({ kind: "custom", customType: "command output", text: body, at }, "x");
+      if (body && !/^(Compacted|\(no content\))\s*$/.test(body) && !this.#answersSilenced(body)) this.add({ kind: "custom", customType: "command output", text: body, at }, "x");
       return;
     }
     // A summary written in place of the earlier conversation (Claude Code's own, or a plugin's).
@@ -1152,7 +1227,7 @@ export class Conversation {
       }
       case "local_command_output": {
         const text = String(record.content ?? "").trim();
-        if (text) this.add({ kind: "custom", customType: "command output", text }, "x");
+        if (text && !this.#answersSilenced(text)) this.add({ kind: "custom", customType: "command output", text }, "x");
         break;
       }
       case "informational": {
@@ -1214,7 +1289,7 @@ export class Conversation {
       }
       case "local_command": {
         const body = String(record.content ?? "").match(LOCAL_STDOUT)?.[1]?.trim();
-        if (body && !/^(Compacted|\(no content\))\s*$/.test(body)) this.add({ kind: "custom", customType: "command output", text: body }, "x");
+        if (body && !/^(Compacted|\(no content\))\s*$/.test(body) && !this.#answersSilenced(body)) this.add({ kind: "custom", customType: "command output", text: body }, "x");
         break;
       }
       default:
@@ -1274,6 +1349,10 @@ export class Conversation {
     this.#finishRestore(this);
     this.#restoring = false;
     this.busy = false;
+    // Claude Code puts a session back on the model that answered last: known here before it has started.
+    if (this.#lastModel) this.model = this.#lastModel;
+    // A conversation of weeks is thousands of items: it opens on its end, as it was left.
+    if (this.items.length > DRAWN_AT_OPEN * 1.5) this.#drawFrom(this.items.length - DRAWN_AT_OPEN);
     this.touch();
   }
 
