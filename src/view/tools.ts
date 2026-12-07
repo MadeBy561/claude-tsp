@@ -625,6 +625,71 @@ function monitorView(item: Item, ctx: ViewCtx): ToolView {
   };
 }
 
+/** What a script gave back, out of the wrapping Claude Code stores it in: what it logged, then its value or its error. */
+export function scriptOutput(output: string): string {
+  const inner = output.match(/<repl-output>([\s\S]*)<\/repl-output>/)?.[1] ?? output;
+  const parts = [...inner.matchAll(/<(log|result|error)>([\s\S]*?)<\/\1>/g)].map(match => match[2]!.trim()).filter(Boolean);
+  const plain = parts.length
+    ? parts.join("\n")
+    : inner
+        .replace(/<(tools-used-before-summary|system)>[\s\S]*?<\/\1>/g, "")
+        .replace(/<\/?(event|result)\b[^>]*>/g, "")
+        .trim();
+  // A script sent off to run beside the turn answers with a receipt only: nothing to read.
+  return /^\(dispatched #\d+\)$/.test(plain) ? "" : plain;
+}
+
+/**
+ * `REPL`, the tool of Claude Code's Code Mode: a script that makes the calls. While it runs Claude Code sends
+ * the calls and not the script; a stored session has the script too, and what it gave back.
+ */
+function scriptView(item: Item, ctx: ViewCtx): ToolView {
+  const args = item.args || {};
+  const failed = item.status === "error";
+  const code = String(args.code ?? "").trim();
+  const gave = scriptOutput(item.output || "");
+  return {
+    props: {
+      // Tern has no icon for the tool's own name: a script is drawn as code.
+      name: "eval",
+      title: "Code",
+      target: firstLine(args.description ?? code, 100),
+      targetKind: "text",
+      frame: "inline",
+      collapsible: Boolean(code) || Boolean(gave) || failed,
+      collapsed: collapsed(ctx, item.id, !failed),
+      preview: "none",
+      ...(failed ? { tone: "error" } : {}),
+    },
+    body: [
+      code ? h("code", { key: "input", role: "omp.tool.repl.code", lang: "javascript", wrap: true, text: head(code, 400, 40_000) }) : null,
+      failed && !gave ? errorText(item) : gave ? h("code", { key: "output", role: "omp.tool.repl.output", lang: "text", wrap: true, text: head(gave, 200, 20_000) }) : null,
+    ],
+  };
+}
+
+/** `Poll`, Code Mode's other tool: Claude waits for a script it sent off, and gets what the script gave back. */
+function scriptResultView(item: Item, ctx: ViewCtx): ToolView {
+  const failed = item.status === "error";
+  const output = item.output || "";
+  const gave = scriptOutput(output);
+  const scripts = [...output.matchAll(/<event\b[^>]*\bkind="repl-eval"[^>]*\beval="(\d+)"/g)].map(match => match[1]!);
+  return {
+    props: {
+      name: "eval",
+      title: "Code",
+      target: scripts.length ? `result of script ${scripts.join(", ")}` : "waited for a script",
+      targetKind: "text",
+      frame: "inline",
+      collapsible: Boolean(gave) || failed,
+      collapsed: collapsed(ctx, item.id, !failed),
+      preview: "none",
+      ...(failed ? { tone: "error" } : {}),
+    },
+    body: [failed && !gave ? errorText(item) : gave ? h("code", { key: "output", role: "omp.tool.repl.output", lang: "text", wrap: true, text: head(gave, 200, 20_000) }) : null],
+  };
+}
+
 function messageView(item: Item, ctx: ViewCtx): ToolView {
   const args = item.args || {};
   const failed = item.status === "error";
@@ -757,6 +822,10 @@ function viewOf(item: Item, ctx: ViewCtx): ToolView {
       return planView(item, ctx);
     case "LSP":
       return lspView(item, ctx);
+    case "REPL":
+      return scriptView(item, ctx);
+    case "Poll":
+      return scriptResultView(item, ctx);
     case "Monitor":
       return monitorView(item, ctx);
     case "SendMessage":
@@ -841,7 +910,8 @@ export function readGroupNode(items: Item[], ctx: ViewCtx): Node {
 export function agentName(item: Item): string {
   const given = String(item.args?.name ?? "").trim();
   if (given) return given;
-  const type = String(item.agentType ?? "").trim();
+  // A plugin's agent type is `plugin:name`: the name is what it is called.
+  const type = String(item.agentType ?? "").trim().split(":").pop() ?? "";
   return type && type !== "agent" && type !== "general-purpose" ? type : "Agent";
 }
 

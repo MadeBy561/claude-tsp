@@ -63,6 +63,10 @@ Two commands:
   binary, sparse system prompt, tool set and `pi-harness` plugin, so the local
   model and the ChatGPT-subscription models appear in the model picker with
   their own names and logos.
+  `CLAUDE_PI_CODE_MODE=1 claude-pi-tsp`, or a file named `code-mode` in the
+  toolkit's folder, starts the session in Claude Code's experimental Code Mode
+  (Claude Code 2.1.329 or newer, a Claude main model; such a session resumes
+  only with Code Mode on).
 
 Outside Tern, and for every non-interactive invocation (`-p`, `--version`,
 `mcp …`, `plugin …`), both are the stock program with the arguments unchanged.

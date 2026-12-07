@@ -217,6 +217,8 @@ export function isAgentTool(name: unknown): boolean {
 
 const TASK_STATUS: Record<string, TodoItem["status"]> = { completed: "done", in_progress: "active", pending: "pending", deleted: "dropped", cancelled: "dropped" };
 
+/** How the id of a call begins that a Code Mode script made, where Claude's own begin `toolu_01`. */
+const SCRIPT_CALL = "toolu_cc_";
 const AGENT_STATUS: Record<string, AgentStatus> = { pending: "pending", running: "running", paused: "running", completed: "done", failed: "failed", killed: "aborted", stopped: "aborted" };
 
 interface Stream {
@@ -984,6 +986,24 @@ export class Conversation {
     item.agentStatus = item.status === "cancelled" ? "aborted" : item.isError ? "failed" : "done";
   }
 
+  /**
+   * An agent that a script starts (Code Mode) is announced before its call is sent: the call comes with its
+   * result, when the agent has finished. Its tile is made from the announcement, and the call finds it there.
+   */
+  #announcedAgent(record: Record<string, any>): Item | undefined {
+    const id = String(record.tool_use_id ?? "");
+    if (this.#restoring || record.task_type !== "local_agent" || !id.startsWith(SCRIPT_CALL) || this.#byToolCall.has(id)) return undefined;
+    const args = {
+      description: String(record.description ?? "").replace(/ · [^·]+$/, ""),
+      prompt: String(record.prompt ?? ""),
+      ...(record.subagent_type ? { subagent_type: String(record.subagent_type) } : {}),
+    };
+    const at = Date.now();
+    const item = this.add({ kind: "tool", toolCallId: id, name: "Agent", args, output: "", status: "running", at, startedAt: at }, "t");
+    this.#promoteAgent(item);
+    return item;
+  }
+
   #promoteAgent(item: Item): void {
     const args = item.args || {};
     if (item.kind !== "agent") {
@@ -1147,7 +1167,7 @@ export class Conversation {
         this.touch();
         break;
       case "task_started": {
-        const agent = record.tool_use_id ? this.root.#agents.get(String(record.tool_use_id)) : undefined;
+        const agent = (record.tool_use_id ? this.root.#agents.get(String(record.tool_use_id)) : undefined) ?? this.#announcedAgent(record);
         if (agent && (record.task_type === "local_agent" || !record.task_type)) {
           agent.taskId = String(record.task_id);
           agent.agentStatus = "running";

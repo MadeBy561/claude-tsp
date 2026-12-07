@@ -259,3 +259,26 @@ test("the answer to a command sent for its effect is not drawn, once", () => {
   synthetic("pi-harness: deepseek effort: high");
   assert.deepEqual(conv.items.filter(item => item.kind === "assistant").map(item => item.text), ["pi-harness: deepseek effort: high"]);
 });
+
+test("an agent a script starts has its tile from the announcement, and its call settles the same tile", () => {
+  const conv = new Conversation();
+  const toasts = [];
+  conv.onToast = text => toasts.push(text);
+  const id = "toolu_cc_8b086ab0f7154b159da9c7551a14761d";
+  // Code Mode: the task is announced first; the call itself is sent with its result, when the agent is done.
+  conv.onMessage({ type: "system", subtype: "task_started", task_id: "k9", tool_use_id: id, task_type: "local_agent", description: "count lines · DeepSeek V4.1", subagent_type: "pi-harness:deepseek", prompt: "Run wc" });
+  let agents = conv.items.filter(item => item.kind === "agent");
+  assert.deepEqual(agents.map(item => [item.agentStatus, item.args.description, item.agentType, item.model]), [["running", "count lines", "pi-harness:deepseek", "DeepSeek V4.1"]]);
+  assert.equal(conv.background.size, 0);
+  conv.onMessage({ type: "system", subtype: "task_notification", task_id: "k9", tool_use_id: id, status: "completed", summary: "18 lines." });
+  conv.onMessage(assistant("s1", [{ type: "tool_use", id, name: "Agent", input: { description: "count lines", prompt: "Run wc", subagent_type: "pi-harness:deepseek" } }], { message: { id: "s1", model: "<synthetic>", content: [{ type: "tool_use", id, name: "Agent", input: { description: "count lines", prompt: "Run wc", subagent_type: "pi-harness:deepseek" } }] } }));
+  conv.onMessage(result(id, "[Subagent hand-back] The report follows:\n\n  18 lines."));
+  agents = conv.items.filter(item => item.kind === "agent");
+  assert.equal(agents.length, 1);
+  assert.deepEqual([agents[0].agentStatus, agents[0].model], ["done", "DeepSeek V4.1"]);
+  assert.deepEqual(toasts, []);
+  // Claude's own call announced the same way is not taken for a script's: it is a background task until its call comes.
+  conv.onMessage({ type: "system", subtype: "task_started", task_id: "k10", tool_use_id: "toolu_01abc", task_type: "local_agent", description: "other" });
+  assert.equal(conv.items.filter(item => item.kind === "agent").length, 1);
+});
+

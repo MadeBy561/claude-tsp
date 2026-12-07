@@ -154,8 +154,8 @@ Beyond `tools/verify.sh`, these were run once by hand with the account's owner (
 ## Verification
 
 `tools/verify.sh` drives both commands in headless Tern and checks the live
-document: 184 checks in ten sections, each a PASS or FAIL line. The last full run is kept in
-`docs/VERIFY.txt` (2026-12-07, version 1.4.3, Tern 0.9.41, Claude Code 2.1.337): **184 passed, 0 failed**.
+document: 186 checks in ten sections, each a PASS or FAIL line. The last full run is kept in
+`docs/VERIFY.txt` (2026-12-07, version 1.4.4, Tern 0.9.41, Claude Code 2.1.337): **186 passed, 0 failed**.
 `docs/OMP-ROWS.md` lists each of omp's 104 rows with the check or test that
 shows it.
 
@@ -197,4 +197,4 @@ claude.ai), and so turns under `~/.claude`'s own sign-in, which is expired on
 this machine (`claude -p` fails the same way; `/login` in `claude-tsp` is the
 fix).
 
-`npm test`: 178 tests.
+`npm test`: 182 tests.

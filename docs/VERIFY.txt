@@ -107,6 +107,8 @@ PASS  Tab takes the suggestion into the draft
 PASS  an MCP server's form opens
 PASS  the form's answer reached the tool
 PASS  a failing hook leaves a warning line
+PASS  in Code Mode a script's call is drawn as the call it is
+PASS  and opened again, the session shows the script as a Code card
 PASS  no TSP errors (stock)
 == signin: sign-in, /ide and the settings that restart Claude Code, in a scratch config
 PASS  without a sign-in the error card offers one
@@ -193,4 +195,4 @@ PASS  an unfocused pane folds the composer and Claude's chips fade with it
 PASS  claude-tsp --check-compat passes from a shell
 PASS  no TSP errors (update)
 
-184 passed, 0 failed
+186 passed, 0 failed

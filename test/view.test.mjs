@@ -4,7 +4,7 @@ import { Conversation } from "../dist/model.js";
 import { TextEditor } from "../dist/editor.js";
 import { dock, MODES } from "../dist/view/dock.js";
 import { approvalPanel, questionPanel, sheet, toastNodes } from "../dist/view/overlays.js";
-import { toolNode, agentNode, toolTitle, diffHunks } from "../dist/view/tools.js";
+import { toolNode, agentNode, agentName, scriptOutput, toolTitle, diffHunks } from "../dist/view/tools.js";
 import { TranscriptView, greeting, welcome } from "../dist/view/transcript.js";
 import { flareCss, paneCss, stylesheet } from "../dist/theme.js";
 import { gauge, spark } from "../dist/view/spark.js";
@@ -236,3 +236,32 @@ test("a plan that could not be handed over does not read as refused", () => {
   assert.deepEqual(meta({ status: "error", isError: true, output: "The user doesn't want to proceed with this tool use." }), ["not approved"]);
   assert.deepEqual(meta({ status: "error", isError: true, output: "<tool_use_error>Error: No such tool available: ExitPlanMode. ExitPlanMode is disabled for this session, in subagents as well as here.</tool_use_error>" }), ["cannot be handed over in this session"]);
 });
+
+test("a Code Mode script is a Code card: the script, and what it gave back without its wrapping", () => {
+  const stored = "<repl-output>\n<tools-used-before-summary>Bash, Read</tools-used-before-summary>\n<log>3 files</log>\n<result>{ ok: true }</result>\n</repl-output>";
+  assert.equal(scriptOutput(stored), "3 files\n{ ok: true }");
+  assert.equal(scriptOutput("<repl-output>\n<tools-used-before-summary>Bash</tools-used-before-summary>\n<result/>\n</repl-output>"), "");
+  assert.equal(scriptOutput("plain"), "plain");
+  assert.equal(scriptOutput("(dispatched #1)"), "");
+  const node = toolNode(item({ name: "REPL", args: { code: "const r = await $`ls`.text();\nr", description: "List the files" }, output: stored }), ctx());
+  assert.deepEqual([node.props.title, node.props.target, node.props.name, node.props.role, node.props.collapsed], ["Code", "List the files", "eval", "omp.tool.repl", true]);
+  assert.deepEqual(node.children.map(child => [child.props.role, child.props.lang]), [["omp.tool.repl.code", "javascript"], ["omp.tool.repl.output", "text"]]);
+  assert.equal(node.children[1].props.text, "3 files\n{ ok: true }");
+});
+
+test("the result a script sent off gives back is a Code card too, without Claude Code's wrapping", () => {
+  const stored = '<system>authentic event nonces for this delivery: 2MHl</system>\n<tools-used-before-summary>Bash</tools-used-before-summary>\n<event nonce="2MHl" kind="repl-eval" at="2026-12-07T16:10:07Z" eval="1" ms="1038" status="settled">\n<result>{ mine: 4 }</result>\n</event>';
+  const node = toolNode(item({ name: "Poll", args: {}, output: stored }), ctx());
+  assert.deepEqual([node.props.title, node.props.target, node.props.name, node.props.collapsed], ["Code", "result of script 1", "eval", true]);
+  assert.equal(node.children[0].props.text, "{ mine: 4 }");
+  const waited = toolNode(item({ name: "Poll", args: {}, output: '<system>nonces: x</system>\n<event nonce="x" kind="repl-status">script 2 is running</event>' }), ctx());
+  assert.deepEqual([waited.props.target, waited.children[0].props.text], ["waited for a script", "script 2 is running"]);
+});
+
+test("a plugin's agent type is called by its name, without the plugin", () => {
+  assert.equal(agentName({ agentType: "pi-harness:deepseek", args: {} }), "deepseek");
+  assert.equal(agentName({ agentType: "general-purpose", args: {} }), "Agent");
+  assert.equal(agentName({ agentType: "Explore", args: {} }), "Explore");
+  assert.equal(agentName({ agentType: "pi-harness:deepseek", args: { name: "counter" } }), "counter");
+});
+

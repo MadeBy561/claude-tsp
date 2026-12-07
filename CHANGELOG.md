@@ -1,5 +1,36 @@
 # Changelog
 
+## [1.4.4] - 2026-12-07
+
+### Added
+
+- **Code Mode under `claude-pi-tsp`.** Claude Code's Code Mode (experimental
+  there: Claude writes a script that makes many tool calls in one step) is
+  turned on for a launch with `CLAUDE_PI_CODE_MODE=1`, or for every launch
+  with a file named `code-mode` in the toolkit's folder
+  (`touch ~/.claude-pi/code-mode`; `CLAUDE_PI_CODE_MODE=0` leaves it off for
+  one). It needs Claude Code 2.1.329 or newer, a Claude main model, and a
+  toolkit plugin that registers its other models as agent types, which a
+  script names them by. A session begun in Code Mode resumes only with Code
+  Mode on: Claude Code says so where it is off, and the surface shows it.
+- **A script's work is drawn.** While a script runs, Claude Code sends the
+  calls it makes and not the script, so they are drawn as the calls they
+  are. An agent that a script starts is announced before its call arrives
+  (the call comes with the agent's report): it now has its tile and its tray
+  card from the announcement, where it showed as an unnamed background task
+  and a toast until it was done.
+- **A resumed Code Mode session shows its scripts.** A stored session has
+  the script itself and what it gave back. It is a **Code** card, folded to
+  the script's own description, with the script and its result inside; the
+  result of a script that was sent off to run beside the turn is a second
+  one. Both were drawn as unknown tools, with Claude Code's wrapping around
+  the result.
+
+### Changed
+
+- An agent of a plugin's type is called by the type's name, without the
+  plugin's (`deepseek`, not `pi-harness:deepseek`).
+
 ## [1.4.3] - 2026-12-07
 
 Three rounds of work in one release: fixes for long sessions and for the

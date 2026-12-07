@@ -17,8 +17,20 @@ export CLAUDE_TSP_PROFILE=claude-pi
 export CLAUDE_PI_ROOT="$ROOT"
 tmpl="$(<"$ROOT/system-prompt.md")"
 prompt="${tmpl//\{\{CWD\}\}/$PWD}"
-args=(--system-prompt "$prompt"
-      --tools "Read,Bash,Edit,Write,LSP,Monitor,Agent,SendMessage,ListAgents,TaskStop,TaskCreate,TaskUpdate,TaskList,TaskGet,AskUserQuestion,WebSearch,WebFetch"
+tools="Read,Bash,Edit,Write,LSP,Monitor,Agent,SendMessage,ListAgents,TaskStop,TaskCreate,TaskUpdate,TaskList,TaskGet,AskUserQuestion,WebSearch,WebFetch"
+code=()
+# Code Mode (Claude Code's, experimental; 2.1.329 or newer, a Claude main model): on with
+# CLAUDE_PI_CODE_MODE=1, or for every launch with a file named code-mode in the toolkit's folder
+# (CLAUDE_PI_CODE_MODE=0 then leaves it off for one). Scripts run through REPL, and a script names the models
+# that are not Claude's as agent types, which the toolkit's plugin registers. A session begun in it resumes only
+# with it on.
+if [ "${CLAUDE_PI_CODE_MODE:-}" = 1 ] || { [ -z "${CLAUDE_PI_CODE_MODE:-}" ] && [ -e "$ROOT/code-mode" ]; }; then
+  tools="REPL,$tools"
+  prompt="${prompt/; model deepseek is/; subagent_type pi-harness:deepseek is}"
+  prompt="${prompt/, sol, astra and luna are GPT models, sonnet, opus and fable are Claude/, pi-harness:sol, pi-harness:astra and pi-harness:luna are GPT models; model sonnet, opus and fable are Claude}"
+  code=(--settings '{"env":{"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE":"1"}}')
+fi
+args=(--system-prompt "$prompt" --tools "$tools" "${code[@]}"
       --strict-mcp-config --setting-sources user)
 if [ -z "${CLAUDE_PI_NO_MOD:-}" ] && [ -f "$ROOT/mods/pi-harness/.claude-plugin/plugin.json" ]; then
   args+=(--plugin-dir "$ROOT/mods/pi-harness")

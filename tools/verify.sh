@@ -324,6 +324,14 @@ ctl type '"tern-demo"' >/dev/null; key Enter; idle 40
 says "the form's answer reached the tool" '[data-role="omp.assistant"], [data-role="omp.tool.mcp"]' "tern-demo"
 say "Use the Read tool on calc.py and tell me its first line." 3; idle 40
 says "a failing hook leaves a warning line" '[data-role="omp.notice.warning"]' "hook"
+# Code Mode (Claude Code's, experimental; the toolkit's launcher turns it on): Claude writes a script and Claude
+# Code sends the calls it makes, not the script. They are drawn as the calls they are; opened again, the session
+# has the script too, as a Code card.
+start "CLAUDE_PI_CODE_MODE=1 claude-pi-tsp --model haiku --permission-mode bypassPermissions"
+cmd "Run this shell command and tell me what it printed: printf 'mar%s' mot" 3; idle 40
+has "in Code Mode a script's call is drawn as the call it is" '[data-role="omp.tool.bash"]'
+start "CLAUDE_PI_CODE_MODE=1 claude-pi-tsp --continue"
+has "and opened again, the session shows the script as a Code card" '[data-role="omp.tool.repl"]'
 }
 
 s_signin() {
