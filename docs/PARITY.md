@@ -155,7 +155,7 @@ Beyond `tools/verify.sh`, these were run once by hand with the account's owner (
 
 `tools/verify.sh` drives both commands in headless Tern and checks the live
 document: 187 checks in ten sections, each a PASS or FAIL line. The last full run is kept in
-`docs/VERIFY.txt` (2026-12-29, version 1.4.6, Tern 1.0.6, Claude Code 2.1.354): **187 passed, 0 failed**.
+`docs/VERIFY.txt` (2026-12-29, version 1.5.0, Tern 1.0.6, Claude Code 2.1.354): **187 passed, 0 failed**.
 `docs/OMP-ROWS.md` lists each of omp's 104 rows with the check or test that
 shows it.
 

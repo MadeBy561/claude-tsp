@@ -178,8 +178,6 @@ export class App implements Host {
   readonly #typed: readonly string[];
   /** The session whose file is known to exist: only a stored conversation can be resumed. */
   #storedSession = "";
-  /** Tern's features once it changed them (a setting was flipped, another window attached); null until then. */
-  #features: readonly string[] | null = null;
   /** A send asked for while Claude Code was starting: it is made when the start is over. */
   #heldSend: { priority: Queued["priority"] } | null = null;
   /** When Claude Code was last started again after going down. */
@@ -1612,6 +1610,7 @@ export class App implements Host {
     return {
       editor: this.editor,
       attachments: this.attachments,
+      annotate: this.#has("annotate"),
       vimMode: this.prefs.vimKeys ? this.vim.label : "",
       drawn: this.prefs.vimKeys ? this.vim.drawn() : null,
       modelName: this.modelName(),
@@ -1638,9 +1637,9 @@ export class App implements Host {
     return Math.min(this.session.caps.cols, 46) - 4;
   }
 
-  /** Whether Tern offers a feature now: what its `hello` said, as later `features` events changed it. */
+  /** Whether Tern offers a feature now: what its `hello` said, as later `features` events changed it (the SDK keeps the list). */
   #has(feature: string): boolean {
-    return (this.#features ?? this.session.caps.features).includes(feature);
+    return this.session.caps.features.includes(feature);
   }
 
   #dockActions(): DockActions {
@@ -1660,6 +1659,13 @@ export class App implements Host {
       dequeue: () => void this.#dequeue(),
       detach: index => {
         this.attachments.splice(index, 1);
+        this.schedule();
+      },
+      marked: (index, picture) => {
+        const attachment = this.attachments[index];
+        const drawn = picture as { mime?: unknown; data?: unknown } | null;
+        if (!attachment || typeof drawn?.data !== "string" || !drawn.data) return;
+        this.attachments[index] = { ...attachment, data: drawn.data, mimeType: typeof drawn.mime === "string" ? drawn.mime : "image/png" };
         this.schedule();
       },
       edit: event => {
@@ -1917,15 +1923,6 @@ export class App implements Host {
         }
         if (event.id === "layer.picker" && this.picker) void this.#pickerAction(this.picker, event.act, typeof event.value === "string" ? event.value : undefined);
         else if (event.id === "layer.prefs" && this.#settings.screen) this.#settings.action(event.act, typeof event.value === "string" ? event.value : undefined);
-        break;
-      }
-      case "unknown": {
-        // The SDK this is built on does not know the event yet: Tern switched a feature on or off.
-        const raw = event.raw as { ev?: unknown; features?: unknown };
-        if (raw.ev === "features" && Array.isArray(raw.features)) {
-          this.#features = raw.features.map(String);
-          this.schedule();
-        }
         break;
       }
       case "select":

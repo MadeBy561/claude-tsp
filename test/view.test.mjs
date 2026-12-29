@@ -265,3 +265,38 @@ test("a plugin's agent type is called by its name, without the plugin", () => {
   assert.equal(agentName({ agentType: "pi-harness:deepseek", args: { name: "counter" } }), "counter");
 });
 
+
+test("an attached picture opens in Tern's annotator where Tern has one, and comes back drawn on", () => {
+  const picture = { name: "shot.png", data: "AAAA", mimeType: "image/png" };
+  const state = annotate => ({ editor: new TextEditor(), attachments: [picture], annotate, vimMode: "", drawn: null, modelName: "Opus 5.5", modelIcon: "provider:anthropic", effort: "high", reasoning: true, blocked: false, starting: false, activity: "", showTasks: true, stashed: false, tray: false, narrow: false, blob: () => "b1" });
+  const back = [];
+  const actions = new Proxy({}, { get: (_, name) => (name === "marked" ? (index, value) => back.push([index, value]) : () => undefined) });
+  const thumb = annotate => find(dock(new Conversation(), state(annotate), actions), entry => entry.kind === "image" && entry.props.key === "thumb");
+  assert.equal(thumb(false).props.actions, undefined);
+  assert.equal(thumb(true).props.actions.click, "annotate");
+  thumb(true).handlers.onChange({ ev: "change", value: { mime: "image/png", data: "BBBB" } });
+  assert.deepEqual(back, [[0, { mime: "image/png", data: "BBBB" }]]);
+});
+
+test("what Claude writes is read in the session's folder: its paths open there and its commands run there", () => {
+  const conv = new Conversation();
+  conv.addUser("hello").confirmed = true;
+  conv.onMessage({ type: "assistant", message: { id: "m1", model: "x", content: [{ type: "text", text: "See `src/a.ts:2`." }] }, parent_tool_use_id: null });
+  const view = new TranscriptView();
+  const nodes = view.build(conv, ctx());
+  const reply = nodes.map(node => find(node, entry => entry.kind === "md" && String(entry.props.text).includes("src/a.ts"))).find(Boolean);
+  assert.equal(reply.props.cwd, "/proj");
+});
+
+test("a command running behind the conversation is listed for Tern, which then leaves the pane awake", () => {
+  const conv = new Conversation();
+  const state = { editor: new TextEditor(), attachments: [], annotate: false, vimMode: "", drawn: null, modelName: "Opus 5.5", modelIcon: "provider:anthropic", effort: "high", reasoning: true, blocked: false, starting: false, activity: "", showTasks: true, stashed: false, tray: false, narrow: false, blob: () => undefined };
+  const actions = new Proxy({}, { get: () => () => undefined });
+  const listed = () => dock(conv, state, actions).children.filter(node => node.kind === "col" && node.props.role === "omp.hud.jobs");
+  assert.equal(listed().length, 0);
+  conv.background.set("j1", { id: "j1", type: "local_bash", description: "dev server", startedAt: 0 });
+  // Tern looks for the list among the dock's own children, and in it for a job that runs.
+  const [list] = listed();
+  assert.equal(list.props.hidden, true);
+  assert.deepEqual(list.children.map(row => [row.props.role, row.props.status]), [["omp.hud.job", "running"]]);
+});

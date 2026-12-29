@@ -5,7 +5,7 @@
 import { gauge, spark } from "./spark.js";
 import type { TextEditor } from "../editor.js";
 import type { Conversation, Image, Item } from "../model.js";
-import { duration, firstLine, h, money, s, tokens, type EditEvent, type Node, type SendEvent, type Span } from "./h.js";
+import { duration, firstLine, h, money, s, tokens, type ChangeEvent, type EditEvent, type Node, type SendEvent, type Span } from "./h.js";
 
 /** The wire id of the composer's editor: the caret anchor of the completion popup. */
 export const EDITOR_ID = "dock.editor.line.input";
@@ -28,6 +28,8 @@ export const MODES: Record<string, { label: string; tone: string; icon: string; 
 export interface DockState {
   editor: TextEditor;
   attachments: Attachment[];
+  /** Tern can open a picture in its annotator and hand back what was drawn on it. */
+  annotate: boolean;
   /** The Vim mode label (`NORMAL`, `VISUAL`), or empty in insert mode or with Vim keys off. */
   vimMode: string;
   /** The selection to draw instead of the editor's own (Vim's Visual modes). */
@@ -72,6 +74,8 @@ export interface DockActions {
   showBackground(): void;
   dequeue(): void;
   detach(index: number): void;
+  /** Attachment INDEX came back from Tern's annotator, drawn on. */
+  marked(index: number, picture: unknown): void;
   edit(event: EditEvent): void;
   undo(): void;
   send(event: SendEvent): void;
@@ -198,7 +202,7 @@ function chips(state: DockState, on: DockActions): Node {
   const nodes = state.attachments.map((attachment, index) => {
     const blob = state.blob(attachment);
     return h("row", { key: `a${index}`, role: "omp.composer.chip", gap: "xs", align: "center", title: `Remove ${attachment.name}`, onClick: () => on.detach(index) }, [
-      blob ? h("image", { key: "thumb", blob, alt: attachment.name, max: { h: "2lines", w: "8ch" } }) : h("icon", { key: "thumb", name: "image" }),
+      blob ? h("image", { key: "thumb", blob, alt: attachment.name, max: { h: "2lines", w: "8ch" }, ...(state.annotate ? { title: `Draw on ${attachment.name}`, actions: { click: "annotate" }, onChange: (event: ChangeEvent) => on.marked(index, event.value) } : {}) }) : h("icon", { key: "thumb", name: "image" }),
       h("text", { key: "name", wrap: "none", truncate: "middle", spans: [s(attachment.name, "muted")] }),
       h("icon", { key: "x", name: "x" }),
     ]);
@@ -341,6 +345,21 @@ function composer(conv: Conversation, state: DockState, on: DockActions): Node {
 }
 
 /**
+ * What runs behind the conversation, as Tern reads it: a pane whose dock lists a job is not put to sleep while it
+ * sits idle (sleep stops the program, and its commands with it). The list is not drawn: the tray's cards, or the
+ * pill where there is no tray, are how this surface shows the same work.
+ */
+function jobsNote(conv: Conversation): Node | null {
+  const tasks = [...conv.background.values()];
+  if (!tasks.length) return null;
+  return h(
+    "col",
+    { key: "jobs-note", role: "omp.hud.jobs", hidden: true },
+    tasks.slice(0, 2).map(task => h("row", { key: `j${task.id}`, role: "omp.hud.job", status: "running" }, [h("text", { key: "name", role: "omp.hud.job.name", wrap: "none", truncate: "end", text: firstLine(task.description, 80) })])),
+  );
+}
+
+/**
  * The whole dock. `above` sits over the composer (the approval panel);
  * `instead` takes the composer's place (a question, a text field).
  */
@@ -348,6 +367,8 @@ export function dock(conv: Conversation, state: DockState, on: DockActions, abov
   const busy = conv.busy || conv.compacting || Boolean(conv.retry);
   const hud = todoHud(conv, state, busy);
   return h("col", { key: "dock" }, [
+    // First, so the tray still follows the status row directly.
+    jobsNote(conv),
     tray ? null : runningPill(conv, on),
     // The status row stands whenever the tray has cards, empty if need be: a folded tray's dots live in it.
     busy || hud || tray?.cards

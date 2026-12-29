@@ -1,5 +1,36 @@
 # Changelog
 
+## [1.5.0] - 2026-12-29
+
+What Tern's protocol has gained since 0.9.44 and the surface did not use yet.
+
+### Added
+
+- **Draw on a picture before it is sent.** A click on an attached picture's
+  thumbnail opens it in Tern's annotator (a pen, a highlighter, arrows,
+  boxes, text, a crop); Done puts the drawn-on picture in the attachment's
+  place. The rest of the chip still removes it. Where Tern has no annotator
+  the chip is as it was.
+- **What Claude writes is read in the session's folder.** A path in a reply
+  (`src/app.ts:12`) opens the file of the session's folder, and Run on a
+  shell code block runs there. Both took the pane's folder, which is another
+  one after `/cd` and in a session resumed from another project.
+
+### Fixed
+
+- **A command running in the background keeps its pane awake.** Tern stops
+  the program of a pane that sits idle (*Hibernate idle panes*) unless the
+  pane's dock lists a running job, and this surface showed its commands as
+  tray cards only: a development server or a long build left running in an
+  idle tab could be stopped with it. The dock now lists them for Tern as
+  well. Nothing on screen changes. (Read from Tern's code; a pane was not
+  left idle long enough to see it happen.)
+
+### Changed
+
+- Tern's changes to what it offers (a setting flipped, another window
+  attached) are read from the SDK, which now knows them.
+
 ## [1.4.6] - 2026-12-29
 
 ### Changed

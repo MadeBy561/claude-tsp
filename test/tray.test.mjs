@@ -150,7 +150,7 @@ test("the dock carries the tray over the composer; without one, a chip counts on
 
   // No tray: the pill for the command, and the chip saying how many agents work.
   const plain = dock(conv, state, actions);
-  assert.equal(byRole(plain, "omp.hud.jobs").length, 1);
+  assert.equal(byRole(plain, "omp.hud.glance").length, 1);
   assert.equal(byRole(plain, "omp.tray").length, 0);
   assert.match(textOf(byRole(plain, "claude.composer.agents")[0]), /1 working/);
   // At rest the chip is the door to the agents that ran, with no count to read as work.
@@ -162,9 +162,9 @@ test("the dock carries the tray over the composer; without one, a chip counts on
   // With the tray: its cards say it all, right after the status row, which stands for a folded tray's dots.
   const cards = trayCards(conv);
   const withTray = dock(conv, { ...state, tray: true }, actions, null, null, { node: tray(cards, rest, 10_000), cards: cards.length });
-  assert.equal(byRole(withTray, "omp.hud.jobs").length, 0);
+  assert.equal(byRole(withTray, "omp.hud.glance").length, 0);
   assert.equal(byRole(withTray, "claude.composer.agents").length, 0);
-  const order = withTray.children.filter(Boolean).map(child => child.props.role);
+  const order = withTray.children.filter(child => child && !child.props.hidden).map(child => child.props.role);
   assert.deepEqual(order.slice(0, 2), ["omp.hud.activity", "omp.tray"]);
   assert.equal(order.at(-1), "omp.editor");
 });

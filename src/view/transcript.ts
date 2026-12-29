@@ -108,7 +108,7 @@ function userNode(item: Item, ctx: ViewCtx): Node {
     const copy = [{ id: "copy-message", label: "Copy message", icon: "copy" }];
     return h("card", { key: item.id, role: "omp.user", tone: "user", actions: { menu: copy, hold: copy }, onAction: { "copy-message": () => ctx.on.copy(item.text, "Message") } }, [
       images.length ? h("row", { key: "images", gap: "sm", wrap: true }, images) : null,
-      item.text ? h("md", { key: "text", text: item.text }) : null,
+      item.text ? h("md", { key: "text", text: item.text, cwd: ctx.cwd }) : null,
     ]);
   }
   return h(
@@ -132,7 +132,7 @@ function userNode(item: Item, ctx: ViewCtx): Node {
         h("text", { key: "time", role: "omp.user.time", title: new Date(item.at).toLocaleString(), spans: [s(clock(item.at, ctx.hour12), "dim mono")] }),
       ]),
       images.length ? h("row", { key: "images", gap: "sm", wrap: true }, images) : null,
-      item.text ? (command ? h("text", { key: "text", wrap: "word", spans: [s(item.text.split(/\s/)[0] ?? "", "accent mono"), s(item.text.slice((item.text.split(/\s/)[0] ?? "").length), "mono")] }) : h("md", { key: "text", text: item.text })) : null,
+      item.text ? (command ? h("text", { key: "text", wrap: "word", spans: [s(item.text.split(/\s/)[0] ?? "", "accent mono"), s(item.text.slice((item.text.split(/\s/)[0] ?? "").length), "mono")] }) : h("md", { key: "text", text: item.text, cwd: ctx.cwd })) : null,
     ],
   );
 }
@@ -151,7 +151,7 @@ function thinkingNode(item: Item, ctx: ViewCtx): Node {
       head: h("text", { spans: [s(label, "muted", live ? { fx: "shimmer" } : {})] }),
       onToggle: (event: ToggleEvent) => ctx.on.toggle(item.id, event.collapsed === true),
     },
-    [h("md", { key: "body", text: item.text, ...(live ? { stream: true } : {}) })],
+    [h("md", { key: "body", text: item.text, cwd: ctx.cwd, ...(live ? { stream: true } : {}) })],
   );
 }
 
@@ -190,7 +190,7 @@ function assistantNode(items: Item[], conv: Conversation, ctx: ViewCtx): Node | 
         parts.forEach((part, index) => {
           // Only the last piece of prose can still be arriving; a chart never is.
           const streaming = live && !part.chart && index === parts.length - 1;
-          children.push(h("md", { key: index ? `${item.id}.${index}` : item.id, text: part.text, ...(part.chart ? { role: "omp.figure" } : {}), ...(streaming ? { stream: true } : {}) }));
+          children.push(h("md", { key: index ? `${item.id}.${index}` : item.id, text: part.text, cwd: ctx.cwd, ...(part.chart ? { role: "omp.figure" } : {}), ...(streaming ? { stream: true } : {}) }));
         });
       }
       for (const [index, image] of (item.images ?? []).entries()) {

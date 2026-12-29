@@ -491,7 +491,7 @@ function webSearchView(item: Item, ctx: ViewCtx): ToolView {
     ? [errorText(item)]
     : [
         ...(links.length ? [h("md", { key: "links", text: links.slice(0, 12).map((link: any) => `- [${String(link.title || link.url).replace(/[[\]]/g, "")}](${link.url})`).join("\n") })] : []),
-        ...(summary ? [h("md", { key: "summary", text: head(summary, 200, 20_000) })] : !links.length && item.output && item.status === "done" ? [h("md", { key: "summary", text: head(item.output, 200, 20_000) })] : []),
+        ...(summary ? [h("md", { key: "summary", text: head(summary, 200, 20_000), cwd: ctx.cwd })] : !links.length && item.output && item.status === "done" ? [h("md", { key: "summary", text: head(item.output, 200, 20_000) })] : []),
       ];
   return {
     props: {
@@ -516,7 +516,7 @@ function webFetchView(item: Item, ctx: ViewCtx): ToolView {
   const meta: Text[] = [];
   if (details.code) meta.push(String(details.code));
   if (typeof details.bytes === "number") meta.push(details.bytes < 1024 ? `${details.bytes} B` : `${Math.round(details.bytes / 1024)} KB`);
-  const body = failed ? [errorText(item)] : text && item.status === "done" ? [h("md", { key: "result", text: head(text, 300, 30_000) })] : [];
+  const body = failed ? [errorText(item)] : text && item.status === "done" ? [h("md", { key: "result", text: head(text, 300, 30_000), cwd: ctx.cwd })] : [];
   return {
     props: {
       title: "Fetch",
@@ -579,7 +579,7 @@ function planView(item: Item, ctx: ViewCtx): ToolView {
       preview: { lines: 14 },
       ...(rejected ? { tone: "warning" } : {}),
     },
-    body: plan ? [h("md", { key: "plan", role: "claude.plan", text: plan })] : [],
+    body: plan ? [h("md", { key: "plan", role: "claude.plan", text: plan, cwd: ctx.cwd })] : [],
   };
 }
 
@@ -696,7 +696,7 @@ function messageView(item: Item, ctx: ViewCtx): ToolView {
   const text = String(args.message ?? args.content ?? "").trim();
   return {
     props: { title: "Message", target: `to ${String(args.to ?? args.recipient ?? "agent")}`, targetKind: "text", frame: "inline", collapsible: Boolean(text) || failed, collapsed: collapsed(ctx, item.id, !failed), preview: "none", ...(failed ? { tone: "error" } : {}) },
-    body: failed ? [errorText(item)] : text ? [h("md", { key: "text", text: head(text, 200, 20_000) })] : [],
+    body: failed ? [errorText(item)] : text ? [h("md", { key: "text", text: head(text, 200, 20_000), cwd: ctx.cwd })] : [],
   };
 }
 
@@ -954,10 +954,10 @@ export function agentNode(item: Item, ctx: ViewCtx): Node {
       onToggle: (event: ToggleEvent) => ctx.on.toggle(item.id, event.collapsed === true),
     },
     [
-      assignment ? h("md", { key: "assignment", role: "omp.task.assignment", text: head(assignment, 200, 20_000) }) : null,
+      assignment ? h("md", { key: "assignment", role: "omp.task.assignment", text: head(assignment, 200, 20_000), cwd: ctx.cwd }) : null,
       item.error ? h("text", { key: "error", role: "omp.tool.error", wrap: "word", spans: [s(item.error, "error")] }) : null,
       !running && item.isError && output ? h("text", { key: "failed", role: "omp.tool.error", wrap: "word", spans: [s(cleanError(output), "error")] }) : null,
-      !running && !item.isError && output ? h("md", { key: "output", role: "omp.task.output", text: head(output, 400, 40_000) }) : null,
+      !running && !item.isError && output ? h("md", { key: "output", role: "omp.task.output", text: head(output, 400, 40_000), cwd: ctx.cwd }) : null,
       h("row", { key: "open", gap: "xs", align: "center", role: "omp.task.open" }, [
         h("row", { key: "view", gap: "xs", align: "center", title: "Open the subagent transcript", onClick: () => ctx.on.openAgent(item) }, [h("icon", { key: "0", name: "expand" }), h("text", { key: "1", spans: [s("View transcript", "muted")] })]),
         item.stats?.tokens ? h("text", { key: "2", spans: [s(`· ${tokens(item.stats.tokens)} tok`, "dim")] }) : null,
