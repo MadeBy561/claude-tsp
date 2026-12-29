@@ -327,7 +327,7 @@ export class App implements Host {
     for await (const input of this.session) {
       try {
         if (input.type === "key") await this.#onKey(input.key);
-        else this.#onEvent(input.event);
+        else if (input.type === "event") this.#onEvent(input.event);
       } catch (error) {
         this.toast(`claude-tsp: ${(error as Error).message}`, "error");
       }

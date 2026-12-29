@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.4.6] - 2026-12-29
+
+### Changed
+
+- **Tern's SDK is 1.0.7** (it was 0.2.0). Nothing the surface draws changes.
+  What changes is how keys are read, each a fix of Tern's: a key's release
+  is no longer read as a second press, a cursor report from the terminal is
+  no longer read as a key, a shifted symbol reported by its key types the
+  symbol (`!`, not `1`), bytes that are not text are dropped one at a time,
+  and an Escape held back by a message that follows it is delivered. Every
+  default shortcut reads as it did.
+
 ## [1.4.5] - 2026-12-29
 
 Tested with Tern 1.0.6 and Claude Code 2.1.354 (Opus 5.6 and Sonnet 5.6
