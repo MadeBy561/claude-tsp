@@ -3,6 +3,7 @@ PASS  starts: welcome, model chip, mode pill
 PASS  the local model is named
 PASS  mode pill
 PASS  at rest, the tab does not show the session as working
+PASS  the session's process has the launcher's name
 PASS  a write asks for approval
 PASS  waiting on an approval is not working either
 PASS  the approval offers accept-all-edits
@@ -195,4 +196,4 @@ PASS  an unfocused pane folds the composer and Claude's chips fade with it
 PASS  claude-tsp --check-compat passes from a shell
 PASS  no TSP errors (update)
 
-186 passed, 0 failed
+187 passed, 0 failed

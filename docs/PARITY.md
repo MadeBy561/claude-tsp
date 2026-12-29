@@ -107,7 +107,7 @@ each known name into it) has an entry here or is run by Claude Code itself.
 | Vim keys, key bindings file, external editor, desktop notifications | ✅ | |
 | Run status on the tab, sidebar and inbox (OSC 7501), the session's name as the title, its folder (OSC 7) | ✅ | at rest, working, waiting on you (with the question), finished, failed; cleared on exit and while another program has the pane |
 | The pane's own icon on the tab and in the sidebar | ✅ | Claude's mark: the surface names itself `claude` to Tern, the name Tern has that icon for |
-| Tern restarts the session after its own restart | ❌ | Tern does this for omp alone (it runs `omp --resume` on a file omp names); nothing a surface can ask for |
+| Tern brings the session back: after its own restart, and when it wakes a pane it put to sleep | ✅ | the surface reports what resumes it (Program Resume, OSC 7577): its launcher with `--resume` and the session. Waking was tried on Tern 1.0.6; the restart was not |
 | Session tree (`/tree`) | ✅ | built from the session file's parent links, old branches included |
 | Shell trace and replay | ✅ | `!commands` are always traced; `/trace` traces Claude's Bash calls through a PreToolUse hook answered over the protocol (off by default: a traced command no longer matches allow rules written for its text). The inspector plays, steps and seeks |
 | Auto-compact, auto-retry and steering-mode switches | ✅ | Settings → Turns: Auto-compact and Auto-retry (Claude Code's `DISABLE_AUTO_COMPACT` and `CLAUDE_CODE_MAX_RETRIES`, applied by starting it again on the session), and what Enter does during a turn: next step, after the turn, or stop and send |
@@ -154,8 +154,8 @@ Beyond `tools/verify.sh`, these were run once by hand with the account's owner (
 ## Verification
 
 `tools/verify.sh` drives both commands in headless Tern and checks the live
-document: 186 checks in ten sections, each a PASS or FAIL line. The last full run is kept in
-`docs/VERIFY.txt` (2026-12-07, version 1.4.4, Tern 0.9.41, Claude Code 2.1.337): **186 passed, 0 failed**.
+document: 187 checks in ten sections, each a PASS or FAIL line. The last full run is kept in
+`docs/VERIFY.txt` (2026-12-29, version 1.4.5, Tern 1.0.6, Claude Code 2.1.354): **187 passed, 0 failed**.
 `docs/OMP-ROWS.md` lists each of omp's 104 rows with the check or test that
 shows it.
 
@@ -178,7 +178,7 @@ without an error card; the hand-off to Claude Code's own UI and back; the clay
 accent in the light and the dark theme, and `/theme` handing the accent back
 to Tern's; no TSP errors.
 
-On stock `claude-tsp` (Claude Code 2.1.337, default prompt and tools, Haiku
+On stock `claude-tsp` (Claude Code 2.1.354, default prompt and tools, Haiku
 5.5, signed in through claude-pi's config): naming; plan mode ending in a plan
 approval, the approved edit made; a prompt suggestion offered and taken with
 Tab; an MCP server's form filled and its answer reaching the tool; a failing

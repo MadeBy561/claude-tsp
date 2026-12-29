@@ -64,6 +64,12 @@ want=sys.argv[1]
 for n in json.load(sys.stdin).get("nodes",[]):
     if str(n.get("text","")).startswith(want):
         r=n["rect"]; print(int(r[0]+r[2]/2), int(r[1]+r[3]/2)); break' "$1"); [ -n "$at" ] && ctl click $at >/dev/null; }
+# Tern folds the work of a turn under a "Worked for …" head, a line a step, and a step's card is in the page once
+# its line is opened (its Fold work setting, on from 1.0): this opens the newest N steps (one, unless said), and
+# does nothing where nothing is folded.
+unfold() { local at n=0; while [ $n -lt "${1:-1}" ]; do n=$((n+1)); at=$(ctl tree '.sf-work-line:not(.open)' 2>/dev/null | python3 -c 'import json,sys
+try: r=json.load(sys.stdin)["nodes"][-1]["rect"]; print(int(r[0]+r[2]/2), int(r[1]+r[3]/2))
+except Exception: pass'); [ -n "$at" ] || break; ctl click $at >/dev/null; sleep 1; done; }
 has() { [ "$(count "$2")" -gt 0 ] && ok "$1" 1 || ok "$1" 0 "nothing matches $2"; }
 hasnt() { [ "$(count "$2")" -eq 0 ] && ok "$1" 1 || ok "$1" 0 "$2 still there"; }
 says() { case "$(text "$2")" in *"$3"*) ok "$1" 1 ;; *) ok "$1" 0 "wanted '$3' in: …$(text "$2" | tail -c 200)" ;; esac; }
@@ -97,6 +103,10 @@ has "starts: welcome, model chip, mode pill" '[data-role="omp.welcome"]'
 says "the local model is named" '[data-role="omp.composer.model"]' "DeepSeek"
 has "mode pill" '[data-role="claude.composer.mode"]'
 hasnt "at rest, the tab does not show the session as working" '.tt.working'
+# Tern wakes a pane it put to sleep by running the launcher again, and takes the session for back when the pane's
+# program has the launcher's name.
+named=0; for p in $(pgrep -f '^claude-pi-tsp .*/bin/claude-tsp '); do [ "$(readlink /proc/$p/cwd)" = "$DEMO" ] && named=1; done
+ok "the session's process has the launcher's name" $named
 
 say "Use Write to create notes.txt containing hello. Reply done." 3; until_ "$APPROVAL" 40
 has "a write asks for approval" "$APPROVAL"
@@ -105,7 +115,7 @@ says "the approval offers accept-all-edits" '[data-role="omp.approval.choices"]'
 key 2; idle 40
 [ "$(cat $DEMO/notes.txt 2>/dev/null)" = hello ] && ok "the file was written after approval" 1 || ok "the file was written after approval" 0
 says "the mode became Accept edits" '[data-role="claude.composer.mode"]' "Accept edits"
-has "a Write card" '[data-role="omp.tool.write"]'
+unfold; has "a Write card" '[data-role="omp.tool.write"]'
 
 key shift+Tab; sleep 2; says "Shift+Tab steps the mode (Plan)" '[data-role="claude.composer.mode"]' "Plan"
 key shift+Tab; sleep 2; says "Shift+Tab steps over auto, which this model lacks (Ask)" '[data-role="claude.composer.mode"]' "Ask"
@@ -124,7 +134,7 @@ say "Reply with the single word ok." 3; idle 40
 say "Call AskUserQuestion with one question: Which color? header Color, options Red and Blue with short descriptions." 3; until_ '[data-role="omp.ask.options"]' 40
 says "a question panel" "$APPROVAL" "Which color"
 approve 2 5; idle 40
-says "the answer is recorded on the card" '[data-role="omp.tool.askuserquestion"]' "Blue"
+unfold; says "the answer is recorded on the card" '[data-role="omp.tool.askuserquestion"]' "Blue"
 
 say "Launch one Agent (description: inspect calc) with prompt: Read $DEMO/calc.py and report what it would print. Reply done." 5
 idle 90
@@ -216,7 +226,7 @@ say "/clear" 5; hasnt "/clear empties the transcript" "$USER"
 say "Use Write to create f1.txt containing the single word one. Reply ok." 3; approve 2 30; idle 40
 say "Use Edit to change one to two in f1.txt. Reply ok." 3; idle 40
 [ "$(cat $DEMO/f1.txt 2>/dev/null)" = two ] && ok "an edit changed the file" 1 || ok "an edit changed the file" 0 "$(cat $DEMO/f1.txt 2>&1)"
-has "an Edit card with a diff" '[data-role="omp.tool.edit"]'
+unfold; has "an Edit card with a diff" '[data-role="omp.tool.edit"]'
 key Escape Escape; sleep 4; key Enter; until_ '[data-role="omp.composer.model"]' 30; sleep 4
 [ "$(cat $DEMO/f1.txt 2>/dev/null)" = one ] && ok "rewind restores the file" 1 || ok "rewind restores the file" 0 "$(cat $DEMO/f1.txt 2>&1)"
 [ "$(count "$USER")" = 1 ] && ok "rewind keeps only the earlier message" 1 || ok "rewind keeps only the earlier message" 0 "users=$(count "$USER")"
@@ -242,7 +252,7 @@ say "Call the Bash tool once with exactly: echo alpha; echo beta" 3; approve 1; 
 say "/inspect" 3
 lacks "with /trace on, Claude's Bash call is traced too" '[data-role="omp.overlay.shell"]' "was not traced"
 key right right; sleep 1; key Escape; sleep 1
-says "the traced call's output is untouched" '[data-role="omp.tool.bash"]' "alpha"
+unfold; says "the traced call's output is untouched" '[data-role="omp.tool.bash"]' "alpha"
 say "/trace" 3
 say "Call the Bash tool once, foreground, with exactly: for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo tick \$i; sleep 3; done" 3; approve 1; sleep 6
 has "a command is running" '[data-role="omp.working"]'
@@ -323,15 +333,15 @@ says "an MCP server's form opens" '[data-role="omp.overlay.hook-input"]' "Projec
 ctl type '"tern-demo"' >/dev/null; key Enter; idle 40
 says "the form's answer reached the tool" '[data-role="omp.assistant"], [data-role="omp.tool.mcp"]' "tern-demo"
 say "Use the Read tool on calc.py and tell me its first line." 3; idle 40
-says "a failing hook leaves a warning line" '[data-role="omp.notice.warning"]' "hook"
+unfold; says "a failing hook leaves a warning line" '[data-role="omp.notice.warning"]' "hook"
 # Code Mode (Claude Code's, experimental; the toolkit's launcher turns it on): Claude writes a script and Claude
 # Code sends the calls it makes, not the script. They are drawn as the calls they are; opened again, the session
 # has the script too, as a Code card.
 start "CLAUDE_PI_CODE_MODE=1 claude-pi-tsp --model haiku --permission-mode bypassPermissions"
 cmd "Run this shell command and tell me what it printed: printf 'mar%s' mot" 3; idle 40
-has "in Code Mode a script's call is drawn as the call it is" '[data-role="omp.tool.bash"]'
+unfold; has "in Code Mode a script's call is drawn as the call it is" '[data-role="omp.tool.bash"]'
 start "CLAUDE_PI_CODE_MODE=1 claude-pi-tsp --continue"
-has "and opened again, the session shows the script as a Code card" '[data-role="omp.tool.repl"]'
+unfold 2; has "and opened again, the session shows the script as a Code card" '[data-role="omp.tool.repl"]'
 }
 
 s_signin() {

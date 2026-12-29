@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.4.5] - 2026-12-29
+
+Tested with Tern 1.0.6 and Claude Code 2.1.354 (Opus 5.6 and Sonnet 5.6
+came with it).
+
+### Fixed
+
+- **A `claude-pi-tsp` pane that Tern put to sleep did not wake.** Tern 1.0.6
+  stops the program of an idle pane (*Hibernate idle panes*, on by default)
+  and runs it again when the pane is looked at. It takes the session for
+  back when the pane's program has the name of the command it ran, and the
+  launcher's process was named `node`: the pane stayed grey with a spinner
+  for 30 seconds and then had to be restarted by hand. The process now
+  carries the launcher's name, and a sleeping pane wakes on its own
+  conversation. Panes already asleep wake too once this version is
+  installed. `claude-tsp` itself was not affected.
+
+### Changed
+
+- The end-to-end run opens a turn's folded work before it looks for a tool's
+  card (Tern 1.0 folds it under a "Worked for …" head), and checks the name
+  of the launcher's process: 187 checks. The 1.4.3 and 1.4.4 runs were on
+  Tern 0.9.44, not 0.9.41 as their notes said.
+
 ## [1.4.4] - 2026-12-07
 
 ### Added

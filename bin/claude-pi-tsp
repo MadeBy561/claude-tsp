@@ -37,4 +37,6 @@ if [ -z "${CLAUDE_PI_NO_MOD:-}" ] && [ -f "$ROOT/mods/pi-harness/.claude-plugin/
 fi
 # What brings this session back when the terminal restarts is this launcher, with the user's own arguments.
 export CLAUDE_TSP_LAUNCHER="$HERE/claude-pi-tsp" CLAUDE_TSP_WRAPPED="${#args[@]}"
-exec node "$HERE/claude-tsp" "${args[@]}" "$@"
+# The process is named as this launcher: a terminal that brings the session back (Tern, waking a pane it put to
+# sleep) knows it by the name of the command it was given, and the surface's own name is another.
+exec -a claude-pi-tsp node "$HERE/claude-tsp" "${args[@]}" "$@"
